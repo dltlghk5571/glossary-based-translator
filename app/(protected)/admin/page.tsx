@@ -36,6 +36,7 @@ export default function AdminPage() {
   const [newUsername, setNewUsername] = useState("");
   const [newRole, setNewRole] = useState<string>("org_user");
   const [newOrgId, setNewOrgId] = useState("");
+  const [pendingRole, setPendingRole] = useState<Record<number, string>>({});
   const [orgList, setOrgList] = useState<OrganizationInfo[]>([]);
   const [issuedCredential, setIssuedCredential] = useState<{ username: string; password: string } | null>(null);
   const [creating, setCreating] = useState(false);
@@ -98,6 +99,7 @@ export default function AdminPage() {
     setError("");
     try {
       await request(`/api/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+      setPendingRole(({ [id]: _drop, ...rest }) => rest);
     } catch (err) {
       setError(errorText(err));
     }
@@ -241,17 +243,30 @@ export default function AdminPage() {
                   <tr key={u.id}>
                     <td>{u.username}</td>
                     <td>
-                      <select value={u.role} onChange={(e) => handleChangeMembership(u.id, { role: e.target.value })}>
+                      <select
+                        value={pendingRole[u.id] ?? u.role}
+                        onChange={(e) => {
+                          const role = e.target.value;
+                          // org role without an org yet: wait for the org choice, then send both in one PATCH
+                          if (needsOrg(role) && u.organizationId === null) setPendingRole((p) => ({ ...p, [u.id]: role }));
+                          else handleChangeMembership(u.id, { role });
+                        }}
+                      >
                         {ROLE_OPTIONS.map(([v, label]) => (
                           <option key={v} value={v}>{label}</option>
                         ))}
                       </select>
                     </td>
                     <td>
-                      {needsOrg(u.role) ? (
+                      {needsOrg(pendingRole[u.id] ?? u.role) ? (
                         <select
                           value={u.organizationId ?? ""}
-                          onChange={(e) => handleChangeMembership(u.id, { organizationId: Number(e.target.value) })}
+                          onChange={(e) =>
+                            handleChangeMembership(u.id, {
+                              role: pendingRole[u.id] ?? u.role,
+                              organizationId: Number(e.target.value),
+                            })
+                          }
                         >
                           {u.organizationId === null && <option value="">선택하세요</option>}
                           {orgList.map((o) => (
