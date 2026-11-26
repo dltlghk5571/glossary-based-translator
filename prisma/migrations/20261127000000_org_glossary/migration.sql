@@ -2,7 +2,7 @@
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM "GlossarySuggestion" WHERE "status" = 'pending') THEN
-    RAISE EXCEPTION '제안함에 pending 제안이 남아 있습니다. README 배포 순서 2단계에서 먼저 처리하세요.';
+    RAISE EXCEPTION '제안함에 pending 제안이 남아 있습니다. 먼저 처리하세요.';
   END IF;
 END $$;
 
