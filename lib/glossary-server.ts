@@ -10,6 +10,10 @@ export async function loadTypeValues(tx: Tx = prisma): Promise<string[]> {
   return (await tx.glossaryType.findMany({ select: { value: true } })).map((t) => t.value);
 }
 
+export async function loadTypes(tx: Tx = prisma): Promise<{ value: string; label: string }[]> {
+  return tx.glossaryType.findMany({ select: { value: true, label: true }, orderBy: { sortOrder: "asc" } });
+}
+
 export async function loadTermScope(
   id: number,
   tx: Tx = prisma,

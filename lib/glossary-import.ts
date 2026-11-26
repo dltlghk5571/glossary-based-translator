@@ -2,16 +2,7 @@
 // No runtime imports of sibling lib/ files: `node --test` loads this file
 // directly and can't resolve Next's extensionless imports.
 
-export const GLOSSARY_TYPES: readonly { value: string; label: string }[] = [
-  { value: "General", label: "일반" },
-  { value: "Organization", label: "기구" },
-  { value: "Regulation", label: "규정" },
-  { value: "Role/Position", label: "직책" },
-  { value: "Election", label: "선거" },
-  { value: "Finance", label: "재정" },
-  { value: "Meeting/Procedure", label: "회의·절차" },
-  { value: "Academic", label: "학사" },
-];
+export type TypeOption = { value: string; label: string };
 
 export type UploadRow = {
   rowNumber: number;
@@ -20,12 +11,11 @@ export type UploadRow = {
   type: string;
   aliases: string;
   usageNote: string;
+  description: string;
 };
 
-// Same shape as UploadRow, with `type` normalized to a GLOSSARY_TYPES value --
-// or left "" when the cell was blank, so "바꾸기" never resets an existing type
-// (a create falls back to the Prisma default "General").
-export type NormalizedRow = UploadRow;
+// `type` is normalized to a DB type value; originalType is what the cell said.
+export type NormalizedRow = UploadRow & { originalType: string };
 
 export type ExistingTerm = {
   id: number;
@@ -34,7 +24,9 @@ export type ExistingTerm = {
   type: string;
   aliases: string;
   usageNote: string;
+  description: string | null;
   status: string;
+  essential: boolean;
 };
 
 export type Collision = {
@@ -45,7 +37,7 @@ export type Collision = {
   canReplace: boolean;
 };
 
-export type ProblemReason = "missing_korean" | "missing_english" | "unknown_type" | "duplicate_in_file";
+export type ProblemReason = "missing_korean" | "missing_english" | "missing_type" | "duplicate_in_file";
 
 export type UploadPreview = {
   newRows: NormalizedRow[];
@@ -55,16 +47,17 @@ export type UploadPreview = {
 };
 
 export const TEMPLATE_EXAMPLES: readonly UploadRow[] = [
-  { rowNumber: 0, korean: "총학생회", english: "Undergraduate Student Council", type: "기구", aliases: "총학", usageNote: "공식 기구명으로만 사용" },
-  { rowNumber: 0, korean: "회칙", english: "Constitution", type: "규정", aliases: "", usageNote: "" },
-  { rowNumber: 0, korean: "회장", english: "President", type: "직책", aliases: "", usageNote: "" },
+  { rowNumber: 0, korean: "총학생회", english: "Undergraduate Student Council", type: "기구", aliases: "총학", usageNote: "공식 기구명으로만 사용", description: "" },
+  { rowNumber: 0, korean: "회칙", english: "Constitution", type: "규정", aliases: "", usageNote: "", description: "" },
+  { rowNumber: 0, korean: "회장", english: "President", type: "직책", aliases: "", usageNote: "", description: "" },
 ];
 
-export function normalizeType(input: string): string | null {
-  const s = input.trim();
-  if (!s) return "General";
-  const found = GLOSSARY_TYPES.find((t) => t.label === s || t.value === s);
-  return found ? found.value : null;
+// Blank -> null (a problem); label or value -> value; anything else -> "Internal".
+export function normalizeType(input: string, types: TypeOption[]): string | null {
+  const s = input.replace(/\s+/g, "");
+  if (!s) return null;
+  const found = types.find((t) => t.label.replace(/\s+/g, "") === s || t.value === s);
+  return found ? found.value : "Internal";
 }
 
 // Same separators as glossary_manager.split_aliases (Python), so both sides agree.
@@ -101,8 +94,14 @@ export function findCollisions(row: NormalizedRow, existing: ExistingTerm[]): Co
   return collisions;
 }
 
+export function restrictEssential(collisions: Collision[], existing: ExistingTerm[], isReviewer: boolean): Collision[] {
+  if (isReviewer) return collisions;
+  const essential = new Set(existing.filter((t) => t.essential).map((t) => t.id));
+  return collisions.map((c) => (essential.has(c.termId) ? { ...c, canReplace: false } : c));
+}
+
 function isBlank(r: UploadRow): boolean {
-  return !r.korean && !r.english && !r.type && !r.aliases && !r.usageNote;
+  return !r.korean && !r.english && !r.type && !r.aliases && !r.usageNote && !r.description;
 }
 
 // Only an exact, untouched copy of an example row counts -- a real 회장/President
@@ -110,11 +109,11 @@ function isBlank(r: UploadRow): boolean {
 function isExample(r: UploadRow): boolean {
   return TEMPLATE_EXAMPLES.some(
     (e) =>
-      e.korean === r.korean && e.english === r.english && e.type === r.type && e.aliases === r.aliases && e.usageNote === r.usageNote
+      e.korean === r.korean && e.english === r.english && e.type === r.type && e.aliases === r.aliases && e.usageNote === r.usageNote && e.description === r.description
   );
 }
 
-export function classifyUpload(rows: UploadRow[], existing: ExistingTerm[]): UploadPreview {
+export function classifyUpload(rows: UploadRow[], existing: ExistingTerm[], types: TypeOption[]): UploadPreview {
   const nonBlank = rows.filter((r) => !isBlank(r));
   const kept = nonBlank.filter((r) => !isExample(r));
 
@@ -136,14 +135,14 @@ export function classifyUpload(rows: UploadRow[], existing: ExistingTerm[]): Upl
     const reasons: ProblemReason[] = [];
     if (!r.korean) reasons.push("missing_korean");
     if (!r.english) reasons.push("missing_english");
-    const type = normalizeType(r.type);
-    if (type === null) reasons.push("unknown_type");
+    const type = normalizeType(r.type, types);
+    if (type === null) reasons.push("missing_type");
     if (duplicated.has(i)) reasons.push("duplicate_in_file");
     if (reasons.length) {
       preview.problems.push({ rowNumber: r.rowNumber, korean: r.korean, reasons });
       return;
     }
-    const normalized: NormalizedRow = { ...r, type: r.type.trim() ? (type as string) : "" };
+    const normalized: NormalizedRow = { ...r, type: type as string, originalType: r.type };
     const collisions = findCollisions(normalized, existing);
     if (collisions.length) preview.overlaps.push({ row: normalized, collisions });
     else preview.newRows.push(normalized);
@@ -152,6 +151,7 @@ export function classifyUpload(rows: UploadRow[], existing: ExistingTerm[]): Upl
 }
 
 export type Decision = "keep" | "replace";
+type PlanStatus = "approved" | "pending" | "rejected";
 
 export type ApplyPlan =
   | { kind: "skip" }
@@ -159,16 +159,38 @@ export type ApplyPlan =
       kind: "create" | "update";
       existingId?: number;
       korean: string;
-      data: { english: string; type?: string; aliases?: string; usageNote?: string; status: "approved"; source: string };
+      data: {
+        english: string;
+        type: string;
+        aliases?: string;
+        usageNote?: string;
+        description?: string;
+        status: PlanStatus;
+        source: string;
+      };
       aliasRemovals: { termId: number; surface: string }[];
     };
+
+// Fill Internal rows' descriptions from the client (keyed by korean); report
+// the Korean terms that are still Internal with no description.
+export function applyDescriptions(
+  rows: NormalizedRow[],
+  descriptions: Record<string, string>
+): { rows: NormalizedRow[]; missing: string[] } {
+  const out = rows.map((r) => {
+    const d = typeof descriptions[r.korean] === "string" ? descriptions[r.korean].trim() : "";
+    return r.description.trim() || !d ? r : { ...r, description: d };
+  });
+  return { rows: out, missing: out.filter((r) => r.type === "Internal" && !r.description.trim()).map((r) => r.korean) };
+}
 
 // Missing decisions, and "replace" where the collision can't be replaced, mean "keep".
 export function planApply(
   row: NormalizedRow,
   collisions: Collision[],
   decisions: Record<string, Decision>,
-  source: string
+  source: string,
+  status: PlanStatus
 ): ApplyPlan {
   const wantsReplace = (c: Collision) => c.canReplace && decisions[collisionKey(c)] === "replace";
   let existingId: number | undefined;
@@ -189,10 +211,10 @@ export function planApply(
     }
   }
 
-  const data: Extract<ApplyPlan, { kind: "create" | "update" }>["data"] = { english: row.english, status: "approved", source };
-  if (row.type) data.type = row.type;
+  const data: Extract<ApplyPlan, { kind: "create" | "update" }>["data"] = { english: row.english, type: row.type, status, source };
   if (aliases.length) data.aliases = aliases.join(", ");
   if (row.usageNote) data.usageNote = row.usageNote;
+  if (row.description) data.description = row.description;
 
   return existingId === undefined
     ? { kind: "create", korean: row.korean, data, aliasRemovals }

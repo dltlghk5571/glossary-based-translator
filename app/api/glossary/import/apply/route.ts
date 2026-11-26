@@ -1,24 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUserFromRequest } from "@/lib/auth";
 import { isReviewer } from "@/lib/permissions";
-import { classifyUpload, planApply } from "@/lib/glossary-import";
+import { newTermStatus } from "@/lib/glossary-rules";
+import { applyDescriptions, classifyUpload, planApply, restrictEssential } from "@/lib/glossary-import";
 import {
   APPLY_TX_OPTIONS,
+  MissingDescriptionError,
   executePlans,
   loadExistingTerms,
   parseDecisions,
+  parseDescriptions,
   readUploadFromForm,
+  resolveUploadBook,
   uploadErrorResponse,
-  upsertPendingSuggestion,
 } from "@/lib/glossary-import-server";
+import { loadTypes } from "@/lib/glossary-server";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs"; // exceljs + Prisma need Node, not edge
 export const dynamic = "force-dynamic"; // session-cookie-dependent response -- never let Vercel/Next cache this across users
 
-// Reviewers (admin/editor) apply straight to Glossary; everyone else's rows
-// become pending suggestions. The file is re-read and collisions recomputed
-// here -- the client's preview is never trusted.
+// The file is re-read and everything recomputed here -- the client's preview,
+// organizationId (for org_reviewers), status and essential are never trusted.
 export async function POST(request: NextRequest) {
   const user = await getSessionUserFromRequest(request);
   if (!user) {
@@ -26,29 +29,28 @@ export async function POST(request: NextRequest) {
   }
   try {
     const form = await request.formData();
+    const book = await resolveUploadBook(user, form);
+    if ("status" in book) return NextResponse.json(book.body, { status: book.status });
     const rows = await readUploadFromForm(form);
     const decisions = parseDecisions(form.get("decisions"));
-
-    if (!isReviewer(user)) {
-      const preview = classifyUpload(rows, await loadExistingTerms());
-      const valid = [...preview.newRows, ...preview.overlaps.map((o) => o.row)];
-      await prisma.$transaction(async (tx) => {
-        for (const row of valid) await upsertPendingSuggestion(tx, user.id, row, "excel");
-      }, APPLY_TX_OPTIONS);
-      return NextResponse.json({
-        ok: true,
-        mode: "suggested",
-        counts: { suggested: valid.length, excluded: preview.problems.length },
-      });
-    }
+    const descriptions = parseDescriptions(form.get("descriptions"));
+    const reviewer = isReviewer(user);
+    const status = newTermStatus(user.role);
 
     const counts = await prisma.$transaction(async (tx) => {
-      const preview = classifyUpload(rows, await loadExistingTerms(tx));
+      const existing = await loadExistingTerms(book.organizationId, tx);
+      const preview = classifyUpload(rows, existing, await loadTypes(tx));
+      const filledNew = applyDescriptions(preview.newRows, descriptions);
+      const filledOver = applyDescriptions(preview.overlaps.map((o) => o.row), descriptions);
+      const missing = [...filledNew.missing, ...filledOver.missing];
+      if (missing.length) throw new MissingDescriptionError(missing);
       const plans = [
-        ...preview.newRows.map((row) => planApply(row, [], decisions, "excel")),
-        ...preview.overlaps.map((o) => planApply(o.row, o.collisions, decisions, "excel")),
+        ...filledNew.rows.map((row) => planApply(row, [], decisions, "excel", status)),
+        ...preview.overlaps.map((o, i) =>
+          planApply(filledOver.rows[i], restrictEssential(o.collisions, existing, reviewer), decisions, "excel", status)
+        ),
       ];
-      await executePlans(tx, plans);
+      await executePlans(tx, plans, book.organizationId, user.role);
       return {
         added: plans.filter((p) => p.kind === "create").length,
         replaced: plans.filter((p) => p.kind === "update").length,

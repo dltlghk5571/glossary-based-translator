@@ -1,5 +1,5 @@
-// DB side of the glossary import and suggestion box: loads the glossary,
-// stores suggestions, and executes ApplyPlans from lib/glossary-import.ts.
+// DB side of the glossary Excel import: loads one book's terms and executes
+// ApplyPlans from lib/glossary-import.ts inside the caller's transaction.
 import type { Prisma } from "./generated/prisma/client";
 import { prisma } from "./prisma";
 import { MAX_UPLOAD_BYTES, UploadFormatError, readUploadRows } from "./glossary-excel";
@@ -10,9 +10,11 @@ import {
   type ApplyPlan,
   type Decision,
   type ExistingTerm,
-  type NormalizedRow,
   type UploadRow,
 } from "./glossary-import";
+import { applyEdit } from "./glossary-rules";
+import { dbData, loadTermScope } from "./glossary-server";
+import { canUpload, type Actor } from "./permissions";
 
 export type Tx = Prisma.TransactionClient;
 
@@ -27,9 +29,29 @@ export class SurfaceConflictError extends Error {
   }
 }
 
-export async function loadExistingTerms(tx: Tx = prisma): Promise<ExistingTerm[]> {
+export class MissingDescriptionError extends Error {
+  korean: string[];
+  constructor(korean: string[]) {
+    super("missing_description");
+    this.korean = korean;
+  }
+}
+
+// Only the target book's terms: other books may legitimately share korean/aliases.
+export async function loadExistingTerms(organizationId: number, tx: Tx = prisma): Promise<ExistingTerm[]> {
   return tx.glossary.findMany({
-    select: { id: true, korean: true, english: true, type: true, aliases: true, usageNote: true, status: true },
+    where: { organizationId },
+    select: {
+      id: true,
+      korean: true,
+      english: true,
+      type: true,
+      aliases: true,
+      usageNote: true,
+      description: true,
+      status: true,
+      essential: true,
+    },
     orderBy: { korean: "asc" },
   });
 }
@@ -54,54 +76,77 @@ export function parseDecisions(raw: unknown): Record<string, Decision> {
   }
 }
 
-// One pending suggestion per (user, korean): a repeat suggestion updates it.
-export async function upsertPendingSuggestion(
-  tx: Tx,
-  userId: number,
-  row: Omit<NormalizedRow, "rowNumber">,
-  source: "excel" | "translation_flow",
-  lastContext = ""
-) {
-  const data = {
-    english: row.english,
-    type: row.type, // "" stays "" so a reviewer's 바꾸기 never resets the existing type
-    aliases: row.aliases,
-    usageNote: row.usageNote,
-    lastContext,
-    source,
-  };
-  const existing = await tx.glossarySuggestion.findFirst({ where: { userId, korean: row.korean, status: "pending" } });
-  return existing
-    ? tx.glossarySuggestion.update({ where: { id: existing.id }, data })
-    : tx.glossarySuggestion.create({ data: { ...data, korean: row.korean, userId } });
+export function parseDescriptions(raw: unknown): Record<string, string> {
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    const out: Record<string, string> = {};
+    if (parsed && typeof parsed === "object") {
+      for (const [k, v] of Object.entries(parsed)) if (typeof v === "string") out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+// Which book an upload lands in. The server decides: an org_reviewer always
+// gets their own book (any form organizationId is ignored); reviewer/admin
+// must name a common or org book.
+export async function resolveUploadBook(
+  user: Actor,
+  form: FormData
+): Promise<{ organizationId: number } | { status: number; body: Record<string, unknown> }> {
+  if (!canUpload(user)) return { status: 403, body: { ok: false, error: "forbidden" } };
+  if (user.role === "org_reviewer") {
+    if (user.organizationId === null) return { status: 400, body: { ok: false, error: "no_organization" } };
+    return { organizationId: user.organizationId };
+  }
+  const raw = form.get("organizationId");
+  const id = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : null;
+  if (id === null) return { status: 400, body: { ok: false, error: "organization_required" } };
+  const book = await prisma.organization.findUnique({ where: { id }, select: { kind: true } });
+  if (!book) return { status: 404, body: { ok: false, error: "organization_not_found" } };
+  if (book.kind === "reference") return { status: 403, body: { ok: false, error: "forbidden" } };
+  return { organizationId: id };
 }
 
 // Runs inside the caller's transaction; throws SurfaceConflictError (so the
-// transaction rolls back) if the result would give a surface form two terms.
-export async function executePlans(tx: Tx, plans: ApplyPlan[]): Promise<void> {
+// transaction rolls back) if the result would give a surface form two terms
+// in this book. Updates go through applyEdit so a non-reviewer's replacement
+// snapshots the approved text and goes pending.
+export async function executePlans(tx: Tx, plans: ApplyPlan[], organizationId: number, actorRole: string): Promise<void> {
+  const book = await tx.organization.findUnique({ where: { id: organizationId }, select: { kind: true } });
+  const essential = book?.kind === "common";
   const touched = new Set<string>();
   for (const plan of plans) {
     if (plan.kind === "skip") continue;
     planSurfaces(plan).forEach((s) => touched.add(s));
     for (const removal of plan.aliasRemovals) {
-      const term = await tx.glossary.findUnique({ where: { id: removal.termId }, select: { aliases: true } });
+      const term = await tx.glossary.findFirst({ where: { id: removal.termId, organizationId }, select: { aliases: true } });
       if (!term) continue;
       const aliases = splitAliases(term.aliases).filter((a) => a !== removal.surface).join(", ");
       await tx.glossary.update({ where: { id: removal.termId }, data: { aliases } });
     }
     if (plan.kind === "update") {
-      await tx.glossary.update({ where: { id: plan.existingId }, data: plan.data });
+      const current = await loadTermScope(plan.existingId as number, tx);
+      if (!current || current.organizationId !== organizationId) continue;
+      const { status: _s, source, ...patch } = plan.data;
+      const edit = applyEdit(current, patch, actorRole);
+      await tx.glossary.update({ where: { id: current.id }, data: dbData({ ...edit, source }) });
     } else {
-      await tx.glossary.create({ data: { korean: plan.korean, ...plan.data } });
+      await tx.glossary.create({
+        data: { korean: plan.korean, ...plan.data, organizationId, essential },
+      });
     }
   }
   if (!touched.size) return;
-  const conflicts = findSurfaceConflicts(await loadExistingTerms(tx), touched);
+  const conflicts = findSurfaceConflicts(await loadExistingTerms(organizationId, tx), touched);
   if (conflicts.length) throw new SurfaceConflictError(conflicts);
 }
 
 export function uploadErrorResponse(err: unknown): { status: number; body: Record<string, unknown> } | null {
   if (err instanceof UploadFormatError) return { status: 400, body: { ok: false, error: err.code } };
   if (err instanceof SurfaceConflictError) return { status: 409, body: { ok: false, error: "surface_conflict", surfaces: err.surfaces } };
+  if (err instanceof MissingDescriptionError) return { status: 400, body: { ok: false, error: "missing_description", korean: err.korean } };
   return null;
 }

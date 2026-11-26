@@ -5,9 +5,9 @@ import { buildTemplate, readUploadRows, UploadFormatError } from "./glossary-exc
 
 const LABELS = ["일반", "기구", "규정"];
 const EXAMPLES = [
-  { korean: "총학생회", english: "Undergraduate Student Council", type: "기구", aliases: "총학", usageNote: "공식 기구명으로만 사용" },
-  { korean: "회칙", english: "Constitution", type: "규정", aliases: "", usageNote: "" },
-  { korean: "회장", english: "President", type: "직책", aliases: "", usageNote: "" },
+  { korean: "총학생회", english: "Undergraduate Student Council", type: "기구", aliases: "총학", usageNote: "공식 기구명으로만 사용", description: "" },
+  { korean: "회칙", english: "Constitution", type: "규정", aliases: "", usageNote: "", description: "" },
+  { korean: "회장", english: "President", type: "직책", aliases: "", usageNote: "", description: "" },
 ];
 
 async function toBuffer(wb: ExcelJS.Workbook): Promise<Buffer> {
@@ -44,7 +44,7 @@ test("columns are found by header, and non-string cells read as trimmed text", a
   ws.addRow([{ richText: [{ text: "Student " }, { text: "Council" }] }, 2026, "  회의  "]);
   const rows = await readUploadRows(await toBuffer(wb));
   assert.deepEqual(rows, [
-    { rowNumber: 2, korean: "2026", english: "Student Council", type: "", aliases: "", usageNote: "회의" },
+    { rowNumber: 2, korean: "2026", english: "Student Council", type: "", aliases: "", usageNote: "회의", description: "" },
   ]);
 });
 
@@ -84,6 +84,19 @@ test("hyperlink, rich-text hyperlink, formula and date cells read as their displ
   ]);
   const rows = await readUploadRows(await toBuffer(wb));
   assert.deepEqual(rows, [
-    { rowNumber: 2, korean: "링크", english: "Rich Link", type: "", aliases: "계산", usageNote: "2026-01-05" },
+    { rowNumber: 2, korean: "링크", english: "Rich Link", type: "", aliases: "계산", usageNote: "2026-01-05", description: "" },
   ]);
+});
+
+test("the template has a 설명 column that reads back as description", async () => {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await buildTemplate(LABELS, EXAMPLES));
+  const header = wb.getWorksheet("용어집")!.getRow(1).values as unknown[];
+  assert.ok(header.includes("설명"));
+  const w2 = new ExcelJS.Workbook();
+  const ws = w2.addWorksheet("용어집");
+  ws.addRow(["한국어 용어", "영어 번역", "분류", "설명"]);
+  ws.addRow(["가", "A", "내부·기타", "뜻풀이"]);
+  const rows = await readUploadRows(await toBuffer(w2));
+  assert.equal(rows[0].description, "뜻풀이");
 });

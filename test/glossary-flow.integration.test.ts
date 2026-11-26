@@ -95,12 +95,12 @@ after(async () => {
 
 // ---- Excel upload (template / preview / apply) ----
 
-type Cells = [string, string, string?, string?, string?];
+type Cells = string[]; // 한국어, 영어, 분류, 다른 표기, 사용 메모, 설명
 
 async function xlsx(rows: Cells[]): Promise<Blob> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("용어집");
-  ws.addRow(["한국어 용어", "영어 번역", "분류", "다른 표기", "사용 메모"]);
+  ws.addRow(["한국어 용어", "영어 번역", "분류", "다른 표기", "사용 메모", "설명"]);
   for (const r of rows) ws.addRow(r);
   return new Blob([await wb.xlsx.writeBuffer()]);
 }
@@ -111,10 +111,17 @@ function itestTerm(): string {
   return korean;
 }
 
-async function upload(path: "preview" | "apply", userId: number, file: Blob, decisions: Record<string, string> = {}) {
+async function upload(
+  path: "preview" | "apply",
+  userId: number,
+  file: Blob,
+  opts: { decisions?: Record<string, string>; organizationId?: number; descriptions?: Record<string, string> } = {}
+) {
   const form = new FormData();
   form.set("file", file, "upload.xlsx");
-  form.set("decisions", JSON.stringify(decisions));
+  form.set("decisions", JSON.stringify(opts.decisions ?? {}));
+  if (opts.organizationId !== undefined) form.set("organizationId", String(opts.organizationId));
+  if (opts.descriptions) form.set("descriptions", JSON.stringify(opts.descriptions));
   const res = await fetch(`${BASE_URL}/api/glossary/import/${path}`, {
     method: "POST",
     headers: { Cookie: sessionCookie(userId) },
@@ -123,21 +130,30 @@ async function upload(path: "preview" | "apply", userId: number, file: Blob, dec
   return { status: res.status, body: await res.json() };
 }
 
-async function insertTerm(korean: string, english: string, aliases = "") {
+async function insertTerm(
+  korean: string,
+  english: string,
+  organizationId: number,
+  opts: { aliases?: string; status?: string; essential?: boolean } = {}
+) {
   const { rows } = await db.query(
-    `INSERT INTO "Glossary" (korean, english, aliases, status, source, "updatedAt") VALUES ($1, $2, $3, 'approved', 'user', now()) RETURNING id`,
-    [korean, english, aliases]
+    `INSERT INTO "Glossary" (korean, english, aliases, status, essential, source, "organizationId", "updatedAt") VALUES ($1, $2, $3, $4, $5, 'user', $6, now()) RETURNING id`,
+    [korean, english, opts.aliases ?? "", opts.status ?? "approved", opts.essential ?? false, organizationId]
   );
   return rows[0].id as number;
 }
 
-async function glossaryRow(korean: string) {
-  const { rows } = await db.query(`SELECT english, aliases, type, status, source FROM "Glossary" WHERE korean = $1`, [korean]);
-  return rows[0];
+async function glossaryRows(korean: string) {
+  const { rows } = await db.query(
+    `SELECT english, aliases, type, status, source, essential, description, "organizationId", "approvedSnapshot" FROM "Glossary" WHERE korean = $1`,
+    [korean]
+  );
+  return rows;
 }
+const glossaryRow = async (korean: string) => (await glossaryRows(korean))[0];
 
-test("template: any user downloads the xlsx; anonymous gets 401", async () => {
-  const user = await createUser("user");
+test("template: any user downloads the xlsx with 설명 column; anonymous gets 401", async () => {
+  const user = await createUser("org_user", await orgId("org01"));
   const res = await fetch(`${BASE_URL}/api/glossary/template`, { headers: { Cookie: sessionCookie(user.id) } });
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-disposition") || "", /glossary_template\.xlsx/);
@@ -148,88 +164,167 @@ test("template: any user downloads the xlsx; anonymous gets 401", async () => {
   assert.equal(anon.status, 401);
 });
 
-test("preview: buckets rows and writes nothing", async () => {
-  const editor = await createUser("editor");
+test("upload: anonymous is 401, org_user is 403 on preview and apply", async () => {
+  const org = await orgId("org01");
+  const u = await createUser("org_user", org);
+  const file = await xlsx([[itestTerm(), "X", "일반"]]);
+  assert.equal((await upload("preview", u.id, file)).status, 403);
+  assert.equal((await upload("apply", u.id, file)).status, 403);
+  const form = new FormData();
+  form.set("file", file, "upload.xlsx");
+  assert.equal((await fetch(`${BASE_URL}/api/glossary/import/apply`, { method: "POST", body: form })).status, 401);
+});
+
+test("preview (reviewer): buckets rows against the target book only and writes nothing", async () => {
+  const org = await orgId("org01");
+  const other = await orgId("org02");
+  const reviewer = await createUser("reviewer");
   const fresh = itestTerm();
   const existing = itestTerm();
-  await insertTerm(existing, "Old");
+  const elsewhere = itestTerm();
+  await insertTerm(existing, "Old", org);
+  await insertTerm(elsewhere, "Other book", other); // same korean in another book is not a collision
 
-  const { status, body } = await upload("preview", editor.id, await xlsx([[fresh, "New"], [existing, "Changed"], [itestTerm(), ""]]));
+  const { status, body } = await upload(
+    "preview",
+    reviewer.id,
+    await xlsx([[fresh, "New", "일반"], [existing, "Changed", "일반"], [elsewhere, "Mine", "일반"], [itestTerm(), "", "일반"]]),
+    { organizationId: org }
+  );
   assert.equal(status, 200, JSON.stringify(body));
   assert.equal(body.canApply, true);
-  assert.deepEqual(body.preview.newRows.map((r: { korean: string }) => r.korean), [fresh]);
+  assert.deepEqual(body.preview.newRows.map((r: { korean: string }) => r.korean), [fresh, elsewhere]);
   assert.deepEqual(body.preview.overlaps.map((o: { row: { korean: string } }) => o.row.korean), [existing]);
   assert.equal(body.preview.problems.length, 1);
   assert.equal(await glossaryRow(fresh), undefined);
   assert.equal((await glossaryRow(existing)).english, "Old");
 });
 
-test("preview: an unreadable file is a 400 with its error code", async () => {
-  const editor = await createUser("editor");
-  const { status, body } = await upload("preview", editor.id, new Blob(["not a zip"]));
-  assert.equal(status, 400);
-  assert.equal(body.error, "unreadable");
+test("preview: an unreadable file is a 400 with its error code; reviewer needs organizationId", async () => {
+  const reviewer = await createUser("reviewer");
+  const org = await orgId("org01");
+  const bad = await upload("preview", reviewer.id, new Blob(["not a zip"]), { organizationId: org });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.error, "unreadable");
+  const missing = await upload("preview", reviewer.id, await xlsx([[itestTerm(), "X", "일반"]]));
+  assert.equal(missing.status, 400);
+  assert.equal(missing.body.error, "organization_required");
 });
 
-test("apply (reviewer): adds new terms approved, keeps overlaps by default", async () => {
-  const editor = await createUser("editor");
+test("upload (reviewer): into common makes approved essential terms; into reference is 403, unknown is 404", async () => {
+  const reviewer = await createUser("reviewer");
+  const fresh = itestTerm();
+  const file = await xlsx([[fresh, "New", "일반"]]);
+  const ok = await upload("apply", reviewer.id, file, { organizationId: await orgId("common") });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  const row = await glossaryRow(fresh);
+  assert.equal(row.status, "approved");
+  assert.equal(row.essential, true);
+  assert.equal(row.source, "excel");
+
+  assert.equal((await upload("apply", reviewer.id, file, { organizationId: await orgId("reference") })).status, 403);
+  assert.equal((await upload("apply", reviewer.id, file, { organizationId: 999999999 })).status, 404);
+});
+
+test("upload (reviewer): into an org book creates approved non-essential; replace keeps status", async () => {
+  const org = await orgId("org01");
+  const reviewer = await createUser("reviewer");
   const fresh = itestTerm();
   const existing = itestTerm();
-  await insertTerm(existing, "Old");
-
-  const { status, body } = await upload("apply", editor.id, await xlsx([[fresh, "New"], [existing, "Changed"], [itestTerm(), ""]]));
+  const id = await insertTerm(existing, "Old", org, { aliases: "기존표기" });
+  const { status, body } = await upload("apply", reviewer.id, await xlsx([[fresh, "New", "기구"], [existing, "Changed", "기구"]]), {
+    organizationId: org,
+    decisions: { [`${id}:${existing}`]: "replace" },
+  });
   assert.equal(status, 200, JSON.stringify(body));
-  assert.equal(body.mode, "applied");
-  assert.deepEqual(body.counts, { added: 1, replaced: 0, kept: 1, excluded: 1 });
-  assert.deepEqual(await glossaryRow(fresh), { english: "New", aliases: "", type: "General", status: "approved", source: "excel" });
-  assert.equal((await glossaryRow(existing)).english, "Old");
+  assert.deepEqual(body.counts, { added: 1, replaced: 1, kept: 0, excluded: 0 });
+  const f = await glossaryRow(fresh);
+  assert.deepEqual([f.status, f.essential, f.type, f.organizationId], ["approved", false, "Organization", org]);
+  const r = await glossaryRow(existing);
+  assert.deepEqual([r.english, r.aliases, r.status, r.approvedSnapshot], ["Changed", "기존표기", "approved", null]);
 });
 
-test("apply (reviewer): replace updates english and keeps aliases the file left blank", async () => {
-  const editor = await createUser("editor");
-  const existing = itestTerm();
-  const id = await insertTerm(existing, "Old", "기존표기");
-
-  const { body } = await upload("apply", editor.id, await xlsx([[existing, "Changed"]]), { [`${id}:${existing}`]: "replace" });
-  assert.deepEqual(body.counts, { added: 0, replaced: 1, kept: 0, excluded: 0 });
-  const after = await glossaryRow(existing);
-  assert.equal(after.english, "Changed");
-  assert.equal(after.aliases, "기존표기");
-});
-
-test("apply (reviewer): a term added after preview is kept, not overwritten", async () => {
-  const editor = await createUser("editor");
+test("upload (reviewer): overlaps are kept by default; a term added after preview is not overwritten", async () => {
+  const org = await orgId("org01");
+  const reviewer = await createUser("reviewer");
   const korean = itestTerm();
-  const file = await xlsx([[korean, "From file"]]);
-  const preview = await upload("preview", editor.id, file);
+  const file = await xlsx([[korean, "From file", "일반"]]);
+  const preview = await upload("preview", reviewer.id, file, { organizationId: org });
   assert.equal(preview.body.preview.newRows.length, 1);
-
-  await insertTerm(korean, "Approved meanwhile");
-  const { body } = await upload("apply", editor.id, file);
+  await insertTerm(korean, "Approved meanwhile", org);
+  const { body } = await upload("apply", reviewer.id, file, { organizationId: org });
   assert.deepEqual(body.counts, { added: 0, replaced: 0, kept: 1, excluded: 0 });
   assert.equal((await glossaryRow(korean)).english, "Approved meanwhile");
 });
 
-test("apply (user): only creates pending suggestions, deduped per user on re-upload", async () => {
-  const user = await createUser("user");
+test("upload (org_reviewer): rows land pending in own org; replacing an approved term snapshots it", async () => {
+  const org = await orgId("org01");
+  const u = await createUser("org_reviewer", org);
   const fresh = itestTerm();
   const existing = itestTerm();
-  const id = await insertTerm(existing, "Old");
-  const file = await xlsx([[fresh, "New"], [existing, "Changed"]]);
+  const id = await insertTerm(existing, "Old", org);
+  const { status, body } = await upload("apply", u.id, await xlsx([[fresh, "New", "일반"], [existing, "Changed", "일반"]]), {
+    decisions: { [`${id}:${existing}`]: "replace" },
+  });
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual(body.counts, { added: 1, replaced: 1, kept: 0, excluded: 0 });
+  const f = await glossaryRow(fresh);
+  assert.deepEqual([f.status, f.essential, f.organizationId], ["pending", false, org]);
+  const r = await glossaryRow(existing);
+  assert.equal(r.english, "Changed");
+  assert.equal(r.status, "pending");
+  assert.equal(r.approvedSnapshot.english, "Old");
+});
 
-  const first = await upload("apply", user.id, file, { [`${id}:${existing}`]: "replace" });
-  assert.equal(first.status, 200, JSON.stringify(first.body));
-  assert.deepEqual(first.body, { ok: true, mode: "suggested", counts: { suggested: 2, excluded: 0 } });
-  await upload("apply", user.id, file);
+test("upload (org_reviewer): form organizationId pointing at another org is ignored", async () => {
+  const org = await orgId("org01");
+  const u = await createUser("org_reviewer", org);
+  const fresh = itestTerm();
+  const res = await upload("apply", u.id, await xlsx([[fresh, "New", "일반"]]), { organizationId: await orgId("common") });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const rows = await glossaryRows(fresh);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].organizationId, org);
+  assert.equal(rows[0].essential, false);
+});
 
-  assert.equal(await glossaryRow(fresh), undefined);
-  assert.equal((await glossaryRow(existing)).english, "Old");
-  const { rows } = await db.query(
-    `SELECT korean, source, status FROM "GlossarySuggestion" WHERE "userId" = $1 ORDER BY korean`,
-    [user.id]
-  );
-  assert.equal(rows.length, 2);
-  assert.ok(rows.every((r) => r.source === "excel" && r.status === "pending"));
+test("upload (org_reviewer): cannot replace an essential term (kept instead)", async () => {
+  const org = await orgId("org01");
+  const u = await createUser("org_reviewer", org);
+  const korean = itestTerm();
+  const id = await insertTerm(korean, "Essential", org, { essential: true });
+  const { body } = await upload("apply", u.id, await xlsx([[korean, "Changed", "일반"]]), {
+    decisions: { [`${id}:${korean}`]: "replace" },
+  });
+  assert.deepEqual(body.counts, { added: 0, replaced: 0, kept: 1, excluded: 0 });
+  assert.equal((await glossaryRow(korean)).english, "Essential");
+});
+
+test("upload: Internal row without description is 400 missing_description and writes nothing", async () => {
+  const org = await orgId("org01");
+  const u = await createUser("org_reviewer", org);
+  const withDesc = itestTerm();
+  const without = itestTerm();
+  const file = await xlsx([[withDesc, "A", "일반"], [without, "B", "학술행사"]]);
+  const res = await upload("apply", u.id, file);
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error, "missing_description");
+  assert.deepEqual(res.body.korean, [without]);
+  assert.equal(await glossaryRow(withDesc), undefined);
+  assert.equal(await glossaryRow(without), undefined);
+
+  // Supplying the description makes it go through as Internal.
+  const ok = await upload("apply", u.id, file, { descriptions: { [without]: "뜻풀이" } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  const row = await glossaryRow(without);
+  assert.deepEqual([row.type, row.description], ["Internal", "뜻풀이"]);
+});
+
+test("upload: a blank 분류 is excluded as a problem", async () => {
+  const u = await createUser("org_reviewer", await orgId("org01"));
+  const korean = itestTerm();
+  const { body } = await upload("preview", u.id, await xlsx([[korean, "X", ""]]));
+  assert.deepEqual(body.preview.problems.map((p: { reasons: string[] }) => p.reasons), [["missing_type"]]);
 });
 
 // ---- Organization-scoped glossary CRUD / review / types ----

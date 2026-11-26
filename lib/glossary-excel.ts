@@ -24,12 +24,14 @@ const COLUMNS = [
   { header: "분류", key: "type", marker: "선택", width: 12 },
   { header: "다른 표기", key: "aliases", marker: "선택", width: 20 },
   { header: "사용 메모", key: "usageNote", marker: "선택", width: 32 },
+  { header: "설명", key: "description", marker: "선택", width: 32 },
 ] as const;
 
 const GUIDE_LINES = [
   "1행의 제목은 바꾸지 마세요. 2행(필수/선택)과 예시 3줄은 올릴 때 자동으로 무시됩니다.",
   "한국어 용어, 영어 번역은 반드시 채워야 합니다.",
-  "분류는 목록에서 고르세요. 비워 두면 '일반'으로 등록됩니다.",
+  "분류는 목록에서 고르세요. 목록에 없는 분류는 '내부·기타'로 바뀌며, 이때 설명을 꼭 적어야 합니다.",
+  "분류는 비워 둘 수 없습니다.",
   "다른 표기는 같은 뜻의 다른 한국어 표현이며 쉼표(,)로 여러 개 적을 수 있습니다.",
   "이미 등록된 용어와 겹치는 행은 검수자가 확인한 뒤에만 반영됩니다.",
 ];
@@ -97,9 +99,10 @@ export async function readUploadRows(buf: Buffer): Promise<UploadRow[]> {
       type: read("type"),
       aliases: read("aliases"),
       usageNote: read("usageNote"),
+      description: read("description"),
     };
     if (rowNumber === 2 && r.korean === "필수") return;
-    if (!r.korean && !r.english && !r.type && !r.aliases && !r.usageNote) return;
+    if (!r.korean && !r.english && !r.type && !r.aliases && !r.usageNote && !r.description) return;
     rows.push(r);
   });
   if (rows.length > MAX_DATA_ROWS) throw new UploadFormatError("too_many_rows");
