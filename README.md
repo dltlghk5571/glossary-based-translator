@@ -13,7 +13,7 @@ Core features:
 - Automatic detection of student-society terms that likely need a fixed translation
 - User confirmation for any high-priority term missing from the glossary
 - User-provided translations are added to the glossary (CLI: appended to `glossary.csv`; web:
-  sent to reviewers' 제안함 for approval)
+  registered in the user's organization glossary as pending and applied immediately)
 - Bulk glossary upload from an Excel template, with reviewers deciding every overlap
 - Placeholder-based protection of glossary terms during translation
 - Post-translation glossary compliance audit
@@ -158,7 +158,7 @@ Actually calling the LLM still needs an API key; only the *scoring* layer (`eval
 ## Tests
 
 ```bash
-python -m unittest test_translation_system test_evaluation test_web_pipeline test_api_handlers test_db_users -v
+python -m unittest test_translation_system test_evaluation test_web_pipeline test_api_handlers test_db_users test_glossary_priority -v
 npm run lint
 npm run build
 npm run test              # lib/*.test.ts -- pure-logic unit tests, no DB/server needed
@@ -167,8 +167,9 @@ npm run test:integration  # see below -- needs TEST_DATABASE_URL
 
 **`npm run test:integration`** (`test/glossary-flow.integration.test.ts`) is an E2E-style
 integration test: it spawns a real `next dev` server and drives it over real HTTP with forged
-session cookies, exercising the actual `/api/glossary/approve`, `/api/glossary/suggest`, Excel import and 제안함 route
-handlers and a real Postgres.
+session cookies, exercising the real route handlers against a real Postgres: organization-scoped glossary CRUD,
+review (approve/reject), Excel upload, translate-flow term suggestion, admin user management
+and feedback.
 
 - **Never run it against a production or shared dev database.** It requires `TEST_DATABASE_URL`
   in the environment and refuses to run without it (fails fast with a clear error rather than
@@ -209,14 +210,55 @@ persistence paths that share one Postgres (Neon) database and one schema source 
 
 The CLI (`translator.py`) is unaffected and keeps using `glossary.csv` directly.
 
-**Accounts.** There's no shared password gate anymore -- real per-user accounts (`User` table:
-username, scrypt-hashed password, `role` of `admin`/`editor`/`user`; `admin` and `editor` are
-glossary reviewers who can edit terms and decide 제안함). Admins manage accounts from `/admin`
-(create/delete/reset password; a freshly issued password is shown exactly once). The session is
-a `${userId}.${hmac}` cookie signed with `SESSION_SECRET` (`lib/auth.ts` on the Next.js side,
-mirrored in `api/index.py` for the Python routes so both can verify it without sharing a session
-store). Bootstrap the first admin account from `ADMIN_PASSWORD` with `npx tsx scripts/seed-admin.ts`
-(idempotent, username `admin`) -- after that, `ADMIN_PASSWORD` isn't read again.
+**Accounts and roles.** There's no shared password gate -- real per-user accounts (`User` table:
+username, scrypt-hashed password, `role`, optional `organizationId`). Four roles:
+
+| Role | Who | Can do |
+|---|---|---|
+| `admin` | 정보팀 | Everything, plus account management |
+| `reviewer` | 소국위 shared account (replaces `editor`) | Edit every glossary, mark terms essential, approve/reject pending terms, add Types |
+| `org_reviewer` | one per organization | Add/edit non-essential terms of its own organization glossary, delete them, Excel upload |
+| `org_user` | one per organization (replaces `user`) | Translate, view own organization glossary, register unregistered terms during translation |
+
+Admins manage accounts from `/admin` (create/delete/reset password, assign role and organization;
+a freshly issued password is shown exactly once). The session is a `${userId}.${hmac}` cookie
+signed with `SESSION_SECRET` (`lib/auth.ts` on the Next.js side, mirrored in `api/index.py` for
+the Python routes). Bootstrap the first admin from `ADMIN_PASSWORD` with
+`npx tsx scripts/seed-admin.ts` (idempotent, username `admin`). Reviewer/user accounts for all 34
+organizations are created by `scripts/create-org-accounts.ts` (see Deploy).
+
+**Glossary books.** One `Organization` table holds every book, distinguished by `kind`:
+`common` (공통 단어장, all terms essential), `reference` (참고 단어장, the legacy ~435 terms,
+read-only for everyone, outside review) and `org` (34 organizations, codes `org01`..`org34`).
+A translation uses the common book + the logged-in organization's book + the reference book. When
+the same Korean term is in several books only the highest rank applies, and every rank is
+force-applied through placeholders:
+
+1. 공통 단어장 -> 2. 기구 필수 (approved) -> 3. 기구 비필수 (approved) -> 4. 기구 pending -> 5. 참고 단어장
+
+`rejected` terms are never applied. Duplicates are judged per book + Korean term. Essential
+and review status are independent attributes; priority resolution is in `glossary_manager.py` (Python,
+tested by `test_glossary_priority.py`) and the review rules in `lib/glossary-rules.ts`.
+
+**Review flow.** A term added by an `org_reviewer` is non-essential and `pending` (applied at rank
+4 immediately). Editing an approved term makes it `pending` and stores the previous approved
+text in `approvedSnapshot`. A `reviewer`/`admin` approves or rejects; rejecting a new term marks
+it `rejected`, rejecting an edit restores the snapshot and `approved`. Essential terms and the
+common/reference books can't be edited or deleted by organizations. The review screen lists
+pending terms of all organizations with an organization filter. The old 제안함
+(`GlossarySuggestion`) is gone, replaced by this pending list.
+
+**Translate flow.** After analysis, each missing term shows an AI-suggested English text (editable)
+and a choice: 단어장에 등록 (default; saved to the user's own organization as non-essential
+pending and applied immediately at rank 4) or AI 임의 번역 (not registered, LLM translates freely).
+Available to `org_user` and `org_reviewer`.
+
+**Types.** Nine Types, stored in a DB table that the LLM prompt, UI and upload validation all
+read: the original eight plus `Internal` (내부·기타; a description is required). `reviewer`/`admin`
+can add Types; rename/delete isn't supported.
+
+**Feedback.** `/feedback` is an in-app form for every logged-in user (account and time recorded
+automatically); `admin` and `reviewer` see the list.
 
 **Translation audit trail.** Every `/api/translate` call writes a `Translation` row: source/output
 text, `warnings`, `matchedTerms` (glossary terms enforced in that run), `inputTokens`/`outputTokens`,
@@ -226,23 +268,20 @@ return `(text, usage)`; `get_generate_fn`'s public `generate(prompt) -> str` sig
 unchanged, so the CLI and every other caller are unaffected -- only a caller that passes a
 `usage_tracker` dict to `build_generate_fns()` sees token counts).
 
-**Glossary Excel upload and 제안함.** The glossary page has an "엑셀로 올리기" panel for every
-user. "템플릿 받기" (`GET /api/glossary/template`) downloads `glossary_template.xlsx`: sheet
-`용어집` with `한국어 용어`/`영어 번역` required and `분류`/`다른 표기`/`사용 메모` optional, plus
+**Glossary Excel upload.** The glossary page has an "엑셀로 올리기" panel.
+"템플릿 받기" (`GET /api/glossary/template`) downloads `glossary_template.xlsx`: sheet `용어집`
+with `한국어 용어`/`영어 번역` required and `분류`/`설명`/`다른 표기`/`사용 메모` optional, plus
 a `작성 방법` guide sheet. An upload is previewed first (`/api/glossary/import/preview`) as new
 terms, overlapping terms and problem rows. Overlap means the same Korean term, or any surface
-form (term or alias) already used by another term. Applying (`/api/glossary/import/apply`)
-depends on the role:
-- **Reviewers** (`admin`/`editor`) write straight to `Glossary` as `approved`. For each overlap
-  they choose 기존 유지 (the default) or 엑셀로 바꾸기. A blank cell never overwrites an existing
-  value.
-- **Regular users** never change `Glossary`. Their rows become pending `GlossarySuggestion` rows,
-  and reviewers accept or reject them in 제안함 on the same page.
+form (term or alias) already used by another term in the same book. Types not in the list become
+`Internal`; an Internal row with an empty description is filled in on the preview screen. Applying
+(`/api/glossary/import/apply`) depends on the role:
+- **Reviewers** (`admin`/`reviewer`) write to the chosen book; for each overlap they choose 기존
+  유지 (default) or 엑셀로 바꾸기. A blank cell never overwrites an existing value.
+- **`org_reviewer`** uploads only into its own organization, as non-essential pending terms.
 
-Translate-flow term suggestions (`/api/glossary/suggest`) also land in 제안함 and no longer create
-or overwrite `Glossary` rows. The analyzer doesn't ask again about a term that has a pending
-suggestion. Decision logic lives in `lib/glossary-import.ts` and is unit-tested. Limits: `.xlsx`
-only, 2 MB, 2,000 rows.
+Decision logic lives in `lib/glossary-import.ts` and is unit-tested. Limits: `.xlsx` only, 2 MB,
+2,000 rows.
 
 ### Local dev
 
@@ -293,9 +332,15 @@ pipeline differs from `vercel dev`'s local emulation.
    `prisma generate` automatically, so the generated client (`lib/generated/prisma/`, gitignored)
    is always rebuilt from the current schema on each deploy. Local dev command: `vercel dev`.
    Deploy: `vercel --prod` or push to the connected branch.
-4. Run `npx prisma migrate deploy` against the production `DATABASE_URL_UNPOOLED` once before
-   first use, and again after any schema change, then `npx tsx scripts/seed-admin.ts` once to
-   create the first admin account.
+4. Deployment order (every step in order; the guard in step 3 stops the migration otherwise):
+   1. 운영 DB에서 `npx prisma migrate status`로 `20261106175437_add_glossary_suggestion`까지 적용돼 있는지 확인한다.
+   2. 제안함의 pending 제안을 모두 처리한다(남아 있으면 마이그레이션이 멈춘다).
+   3. `npx prisma migrate deploy`
+   4. `npx tsx scripts/create-org-accounts.ts > org-accounts.csv` — 비밀번호는 이 출력에만 나오므로 반드시 파일로 받고, 커밋하지 말고 안전하게 전달한 뒤 지운다. 중간에 실패해 다시 실행하면 이미 만든 계정은 비밀번호가 다시 나오지 않으니 관리자 화면에서 재설정한다.
+   5. 관리자 화면에서 기존 계정(마이그레이션 후 org_user, 기구 없음)에 권한과 기구를 지정한다.
+
+   On a fresh database run `npx prisma migrate deploy` and then `npx tsx scripts/seed-admin.ts`
+   to create the first admin account.
 
 ## Notes
 
