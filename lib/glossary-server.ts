@@ -49,6 +49,10 @@ export function isUniqueViolation(err: unknown): boolean {
   return !!err && typeof err === "object" && "code" in err && err.code === "P2002";
 }
 
+export function isNotFound(err: unknown): boolean {
+  return !!err && typeof err === "object" && "code" in err && err.code === "P2025";
+}
+
 // Only string Snapshot fields survive (trimmed); description may also be null.
 export function buildPatch(body: Record<string, unknown>): Partial<Snapshot> {
   const patch: Record<string, string | null> = {};

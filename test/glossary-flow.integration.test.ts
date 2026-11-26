@@ -340,7 +340,7 @@ test("common book forces essential=true on create and PATCH; delete removes the 
   assert.equal(created.status, 201);
   assert.equal(created.body.term.essential, true);
   const id = created.body.term.id;
-  assert.equal((await api(reviewer.id, "PATCH", `/api/glossary/${id}`, { essential: false })).status, 200);
+  assert.equal((await api(reviewer.id, "PATCH", `/api/glossary/${id}`, { english: "Edited", essential: false })).status, 200);
   assert.equal((await termRow(korean)).essential, true);
   assert.equal((await api(reviewer.id, "DELETE", `/api/glossary/${id}`)).status, 200);
   assert.equal(await termRow(korean), undefined);
@@ -438,4 +438,26 @@ test("types: org_user can list; only reviewer can add; duplicate value is 409; o
   const orgs = await api(u.id, "GET", "/api/organizations");
   assert.equal(orgs.status, 200);
   assert.equal(orgs.body.organizations[0].code, "common");
+});
+
+test("PATCH: blank english is 400 missing_fields; empty or essential-only org_reviewer patch is 400 empty_patch; row unchanged", async () => {
+  const org = await orgId("org01");
+  const reviewer = await createUser("reviewer");
+  const orgRev = await createUser("org_reviewer", org);
+  const korean = itestTerm();
+  const created = await api(reviewer.id, "POST", "/api/glossary", newBody(org, korean, { english: "Keep" }));
+  const id = created.body.term.id;
+
+  const blank = await api(orgRev.id, "PATCH", `/api/glossary/${id}`, { english: "   " });
+  assert.equal(blank.status, 400);
+  assert.equal(blank.body.error, "missing_fields");
+  for (const body of [{}, { essential: true }, { bogus: 1 }]) {
+    const res = await api(orgRev.id, "PATCH", `/api/glossary/${id}`, body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.equal(res.body.error, "empty_patch");
+  }
+  const row = await termRow(korean);
+  assert.equal(row.english, "Keep");
+  assert.equal(row.status, "approved");
+  assert.equal(row.approvedSnapshot, null);
 });

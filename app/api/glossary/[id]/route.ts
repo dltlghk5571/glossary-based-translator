@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSessionUserFromRequest } from "@/lib/auth";
 import { canSetEssential, canWriteTerm } from "@/lib/permissions";
 import { applyEdit, validateTermInput } from "@/lib/glossary-rules";
-import { buildPatch, dbData, isUniqueViolation, loadTermScope, loadTypeValues, toClientTerm } from "@/lib/glossary-server";
+import { buildPatch, dbData, isNotFound, isUniqueViolation, loadTermScope, loadTypeValues, toClientTerm } from "@/lib/glossary-server";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs"; // Prisma's pg driver adapter needs Node, not edge
@@ -28,10 +28,14 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
 
   const patch = buildPatch(body);
   const merged = { ...current, ...patch };
+  if (!merged.english.trim()) return fail("missing_fields", 400);
+  const essentialChange = canSetEssential(user) && current.bookKind !== "common" && typeof body.essential === "boolean";
+  if (Object.keys(patch).length === 0 && !essentialChange) return fail("empty_patch", 400);
   const invalid = validateTermInput({ type: merged.type, description: merged.description }, await loadTypeValues());
   if (invalid) return fail(invalid, 400);
 
-  const data: Record<string, unknown> = { ...applyEdit(current, patch, user.role) };
+  // No field edits (essential-only change): skip applyEdit so status/snapshot stay put.
+  const data: Record<string, unknown> = Object.keys(patch).length ? { ...applyEdit(current, patch, user.role) } : {};
   if (current.bookKind === "common") data.essential = true;
   else if (canSetEssential(user) && typeof body.essential === "boolean") data.essential = body.essential;
 
@@ -40,7 +44,8 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
     return NextResponse.json({ ok: true, term: toClientTerm(term, user) });
   } catch (err) {
     if (isUniqueViolation(err)) return fail("duplicate_korean", 409);
-    return fail("term not found", 404);
+    if (isNotFound(err)) return fail("term not found", 404);
+    throw err;
   }
 }
 
