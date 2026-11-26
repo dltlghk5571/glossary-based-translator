@@ -30,7 +30,13 @@ class GlossaryPriorityTests(unittest.TestCase):
     def test_rejected_rows_are_dropped(self):
         self.assertEqual(gm.resolve_glossary([row("a", "A", "org", status="rejected")]), [])
 
-    def test_alias_of_lower_rank_does_not_beat_higher_rank_korean(self):
+    def test_lower_rank_alias_does_not_beat_higher_rank_korean(self):
+        rows = gm.resolve_glossary([row("총학생회 약칭", "Ref Term", "reference", aliases="총학"),
+                                    row("총학", "Undergraduate Student Council", "common", essential=True)])
+        m = gm.match_terms("총학 공지", rows)
+        self.assertEqual(m[0]["en_term"], "Undergraduate Student Council")
+
+    def test_higher_rank_alias_beats_lower_rank_korean(self):
         rows = gm.resolve_glossary([row("총학", "Student Council (ref)", "reference"),
                                     row("총학생회", "Undergraduate Student Council", "common",
                                         essential=True, aliases="총학")])
