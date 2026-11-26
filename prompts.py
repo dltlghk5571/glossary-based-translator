@@ -30,7 +30,7 @@ keys:
 [
   {{
     "ko_term": "...",
-    "type": "Organization" | "Regulation" | "Role/Position" | "Election" | "Finance" | "Meeting/Procedure" | "Academic" | "General",
+    "type": {type_options},
     "reason": "...",
     "context_sentence": "the sentence from the source text where this term appears",
     "suggested_translation": "...",
@@ -96,9 +96,17 @@ Return only the corrected English translation.
 """
 
 
-def build_term_extraction_prompt(text, rule_candidates):
+DEFAULT_TYPE_VALUES = [
+    "General", "Organization", "Regulation", "Role/Position", "Election",
+    "Finance", "Meeting/Procedure", "Academic", "Internal",
+]
+
+
+def build_term_extraction_prompt(text, rule_candidates, type_values=DEFAULT_TYPE_VALUES):
     candidates_str = ", ".join(sorted(set(rule_candidates))) if rule_candidates else "(none)"
-    return TERM_EXTRACTION_PROMPT.format(rule_candidates=candidates_str, text=text)
+    type_options = " | ".join(f'"{v}"' for v in type_values)
+    return TERM_EXTRACTION_PROMPT.format(
+        rule_candidates=candidates_str, text=text, type_options=type_options)
 
 
 def build_translation_prompt(protected_text):

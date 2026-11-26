@@ -23,6 +23,12 @@ def stub_generate_fns(term_extraction_response="[]", translation_response="", re
 
 
 class AnalyzeTextTests(unittest.TestCase):
+    def setUp(self):
+        import prompts
+        p = patch("web_pipeline.db_glossary.fetch_type_values", return_value=prompts.DEFAULT_TYPE_VALUES)
+        p.start()
+        self.addCleanup(p.stop)
+
     @patch("web_pipeline.db_glossary.fetch_glossary_rows")
     @patch("web_pipeline.build_generate_fns")
     def test_rejected_term_is_neither_missing_nor_matched(self, mock_generate_fns, mock_fetch):

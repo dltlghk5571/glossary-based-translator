@@ -23,6 +23,13 @@ _SELECT_COLUMNS = """
 """
 
 
+def fetch_type_values():
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute('SELECT value FROM "GlossaryType" ORDER BY "sortOrder"')
+            return [r["value"] if isinstance(r, dict) else r[0] for r in cur.fetchall()]
+
+
 def fetch_glossary_rows(user_id=None):
     """Common + reference books, plus the user's own organization book.
     Includes rejected rows (missing-term detection); resolve_glossary drops them."""

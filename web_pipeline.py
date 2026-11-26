@@ -84,7 +84,8 @@ def analyze_text(text, user_id=None):
     usage = {}
     generate_fns = build_generate_fns(usage_tracker=usage)
 
-    candidate_terms = term_extractor.extract_candidate_terms(text, generate_fns["term_extraction"])
+    candidate_terms = term_extractor.extract_candidate_terms(
+        text, generate_fns["term_extraction"], type_values=db_glossary.fetch_type_values())
     matched_terms = gm.match_terms(text, active)
     # all_rows (incl. rejected/lower-rank) so already-known terms aren't asked for again.
     missing_terms = _detect_missing_terms(candidate_terms, all_rows)

@@ -1,7 +1,7 @@
 import json
 import re
 
-from prompts import build_term_extraction_prompt
+from prompts import DEFAULT_TYPE_VALUES, build_term_extraction_prompt
 
 # Suffix patterns from the spec (kept broad on purpose -- the LLM refine step
 # narrows these down). A few extra suffixes (회장/위원/의원) are added because
@@ -74,10 +74,11 @@ def _extract_json_array(raw_text):
     return json.loads(raw_text)
 
 
-def llm_refine_terms(text, rule_candidates, generate_fn):
+def llm_refine_terms(text, rule_candidates, generate_fn, type_values=None):
     """generate_fn(prompt) -> raw text response from the LLM."""
+    type_values = type_values or DEFAULT_TYPE_VALUES
     ko_terms = [c["ko_term"] for c in rule_candidates]
-    prompt = build_term_extraction_prompt(text, ko_terms)
+    prompt = build_term_extraction_prompt(text, ko_terms, type_values)
 
     try:
         raw_response = generate_fn(prompt)
@@ -89,9 +90,10 @@ def llm_refine_terms(text, rule_candidates, generate_fn):
     for item in items:
         if not isinstance(item, dict) or not item.get("ko_term"):
             continue
+        item_type = str(item.get("type", "General")).strip()
         refined.append({
             "ko_term": str(item.get("ko_term", "")).strip(),
-            "type": str(item.get("type", "General")).strip() or "General",
+            "type": item_type if item_type in type_values else "General",
             "reason": str(item.get("reason", "")).strip(),
             "context_sentence": str(item.get("context_sentence", "")).strip(),
             "suggested_translation": str(item.get("suggested_translation", "")).strip(),
@@ -100,7 +102,7 @@ def llm_refine_terms(text, rule_candidates, generate_fn):
     return refined
 
 
-def extract_candidate_terms(text, generate_fn):
+def extract_candidate_terms(text, generate_fn, type_values=None):
     """Full pipeline: rule-based over-extraction -> LLM refine -> candidate_terms."""
     rule_candidates = rule_based_extract_terms(text)
-    return llm_refine_terms(text, rule_candidates, generate_fn)
+    return llm_refine_terms(text, rule_candidates, generate_fn, type_values)

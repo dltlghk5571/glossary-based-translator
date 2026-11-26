@@ -304,5 +304,26 @@ class ProviderKwargsTests(unittest.TestCase):
         self.assertEqual(seen["repair"], {})
 
 
+class TypeListTests(unittest.TestCase):
+    def test_extraction_prompt_lists_given_types(self):
+        import prompts
+        p = prompts.build_term_extraction_prompt("본문", ["총학"], ["General", "Internal", "Event"])
+        self.assertIn('"Event"', p)
+        self.assertIn('"Internal"', p)
+        self.assertNotIn('"Finance"', p)
+
+    def test_default_type_values(self):
+        import prompts
+        self.assertEqual(prompts.DEFAULT_TYPE_VALUES, [
+            "General", "Organization", "Regulation", "Role/Position", "Election",
+            "Finance", "Meeting/Procedure", "Academic", "Internal"])
+
+    def test_unknown_llm_type_falls_back_to_general(self):
+        import term_extractor
+        gen = lambda _: '[{"ko_term":"총학","type":"Weird","reason":"","context_sentence":"","suggested_translation":"x","priority":"high"}]'
+        out = term_extractor.llm_refine_terms("총학", [{"ko_term": "총학"}], gen, type_values=["General"])
+        self.assertEqual(out[0]["type"], "General")
+
+
 if __name__ == "__main__":
     unittest.main()
