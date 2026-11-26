@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { addGlossaryType, createGlossaryTerm, errorText, listGlossary, listGlossaryTypes, listOrganizations } from "@/lib/api";
 import { canCreateIn, canSetEssential, canUpload, isReviewer, type Actor } from "@/lib/permissions";
 import type { GlossaryTerm, GlossaryTypeOption, OrganizationInfo } from "@/lib/types";
@@ -25,6 +25,7 @@ export default function GlossaryClient({ actor }: { actor: Actor }) {
   const [terms, setTerms] = useState<GlossaryTerm[]>([]);
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
+  const qRef = useRef(""); // latest typed query: load() reads it so Enter, 검색, add and upload reloads all use it
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [newTerm, setNewTerm] = useState(emptyNewTerm());
@@ -53,7 +54,7 @@ export default function GlossaryClient({ actor }: { actor: Actor }) {
       const res = await listGlossary({
         organizationId: book ? Number(book) : undefined,
         status: reviewer ? status || undefined : undefined,
-        q: q || undefined,
+        q: qRef.current || undefined,
       });
       setTerms(res.terms);
     } catch (err) {
@@ -61,8 +62,6 @@ export default function GlossaryClient({ actor }: { actor: Actor }) {
     } finally {
       setLoading(false);
     }
-    // q is applied on Enter / 검색, not on every keystroke.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book, status, reviewer]);
 
   useEffect(() => {
@@ -146,7 +145,10 @@ export default function GlossaryClient({ actor }: { actor: Actor }) {
           )}
           <input
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              qRef.current = e.target.value;
+              setQ(e.target.value);
+            }}
             onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && load()}
             placeholder="국문/영문/다른 표기 검색"
             style={{ flex: 1, minWidth: 200 }}
@@ -174,6 +176,7 @@ export default function GlossaryClient({ actor }: { actor: Actor }) {
 
       {canUpload(actor) && (
         <GlossaryUpload
+          key={String(reviewer ? (selected?.id ?? null) : "own")} // reset preview/decisions when the target book changes
           // Reviewers upload into the selected book; org_reviewers' book is decided server-side.
           organizationId={reviewer ? (selected && selected.kind !== "reference" ? selected.id : null) : undefined}
           types={types}
