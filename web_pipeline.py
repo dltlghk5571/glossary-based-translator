@@ -30,7 +30,7 @@ class AccountSuspendedError(Exception):
         super().__init__("This account is suspended.")
 
 
-def _detect_missing_terms(candidate_terms, glossary, pending_koreans=frozenset()):
+def _detect_missing_terms(candidate_terms, glossary):
     missing = []
     seen_ko = set()
     for cand in candidate_terms:
@@ -39,9 +39,6 @@ def _detect_missing_terms(candidate_terms, glossary, pending_koreans=frozenset()
             continue
         seen_ko.add(ko_term)
 
-        # Already waiting in the reviewer's 제안함 -- don't ask again.
-        if ko_term in pending_koreans:
-            continue
         if gm.find_glossary_entry(glossary, ko_term) is not None:
             continue
         is_alias = any(
@@ -82,13 +79,15 @@ def analyze_text(text, user_id=None):
         if quota["remaining"] <= 0:
             raise QuotaExceededError(quota)
 
-    glossary = db_glossary.fetch_glossary_rows()
+    all_rows = db_glossary.fetch_glossary_rows(user_id)
+    active = gm.resolve_glossary(all_rows)
     usage = {}
     generate_fns = build_generate_fns(usage_tracker=usage)
 
     candidate_terms = term_extractor.extract_candidate_terms(text, generate_fns["term_extraction"])
-    matched_terms = gm.match_terms(text, glossary)
-    missing_terms = _detect_missing_terms(candidate_terms, glossary, db_glossary.fetch_pending_suggestion_koreans())
+    matched_terms = gm.match_terms(text, active)
+    # all_rows (incl. rejected/lower-rank) so already-known terms aren't asked for again.
+    missing_terms = _detect_missing_terms(candidate_terms, all_rows)
 
     if user_id is not None:
         try:
@@ -117,18 +116,18 @@ def translate_text(text, user_id=None):
         if quota["remaining"] <= 0:
             raise QuotaExceededError(quota)
 
-    glossary = db_glossary.fetch_glossary_rows()
+    active = gm.resolve_glossary(db_glossary.fetch_glossary_rows(user_id))
     usage = {}
     generate_fns = build_generate_fns(usage_tracker=usage)
 
-    protected_text, placeholder_map, matches = _protect_glossary_terms(text, glossary)
+    protected_text, placeholder_map, matches = _protect_glossary_terms(text, active)
     translation_draft = generate_fns["translation"](build_translation_prompt(protected_text)).strip()
 
     final_translation = translation_draft
     for placeholder, en_term in placeholder_map.items():
         final_translation = final_translation.replace(placeholder, en_term)
 
-    audit_report = audit_mod.audit_translation(text, glossary, placeholder_map, translation_draft, final_translation)
+    audit_report = audit_mod.audit_translation(text, active, placeholder_map, translation_draft, final_translation)
 
     repair_count = 0
     while audit_report["has_violation"] and repair_count < MAX_REPAIRS:
@@ -136,7 +135,7 @@ def translate_text(text, user_id=None):
             generate_fns["repair"], text, final_translation, audit_report["violations"]
         )
         repair_count += 1
-        audit_report = audit_mod.audit_translation(text, glossary, placeholder_map, translation_draft, final_translation)
+        audit_report = audit_mod.audit_translation(text, active, placeholder_map, translation_draft, final_translation)
 
     warnings = []
     if audit_report.get("has_violation"):

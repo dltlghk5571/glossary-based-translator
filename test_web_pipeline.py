@@ -9,6 +9,7 @@ GLOSSARY = [
         "ko_term": "중앙운영위원회", "en_term": "Central Steering Committee",
         "type": "Organization", "aliases": "중운위",
         "usage_note": "", "status": "approved", "source": "user", "last_context": "",
+        "book_kind": "common", "essential": True,
     },
 ]
 
@@ -22,26 +23,34 @@ def stub_generate_fns(term_extraction_response="[]", translation_response="", re
 
 
 class AnalyzeTextTests(unittest.TestCase):
-    def setUp(self):
-        # analyze_text also reads pending suggestions; never hit a real DB here.
-        patcher = patch("web_pipeline.db_glossary.fetch_pending_suggestion_koreans", return_value=set())
-        self.mock_pending = patcher.start()
-        self.addCleanup(patcher.stop)
-
     @patch("web_pipeline.db_glossary.fetch_glossary_rows")
     @patch("web_pipeline.build_generate_fns")
-    def test_pending_suggestion_is_not_missing(self, mock_generate_fns, mock_fetch):
-        mock_fetch.return_value = GLOSSARY
-        self.mock_pending.return_value = {"신조어"}
+    def test_rejected_term_is_neither_missing_nor_matched(self, mock_generate_fns, mock_fetch):
+        mock_fetch.return_value = [{**GLOSSARY[0], "ko_term": "신조어", "en_term": "X", "aliases": "",
+                                    "book_kind": "org", "status": "rejected", "essential": False}]
         term_extraction_json = json.dumps([
             {"ko_term": "신조어", "type": "General", "context_sentence": "신조어가 등장했다.",
              "suggested_translation": "New Term", "priority": "high"}
         ], ensure_ascii=False)
         mock_generate_fns.return_value = stub_generate_fns(term_extraction_response=term_extraction_json)
 
-        result = web_pipeline.analyze_text("중앙운영위원회와 신조어가 등장했다.")
+        result = web_pipeline.analyze_text("신조어 등장")
 
         self.assertEqual(result["missing_terms"], [])
+        self.assertEqual(result["matched_terms"], [])
+
+    @patch("web_pipeline.db_translations.insert_translation")
+    @patch("web_pipeline.db_users.record_usage")
+    @patch("web_pipeline.db_users.get_quota", return_value={"suspended": False, "remaining": 5})
+    @patch("web_pipeline.db_glossary.fetch_glossary_rows")
+    @patch("web_pipeline.build_generate_fns")
+    def test_user_id_is_passed_to_fetch(self, mock_generate_fns, mock_fetch, *_):
+        mock_fetch.return_value = GLOSSARY
+        mock_generate_fns.return_value = stub_generate_fns(translation_response="ok")
+
+        web_pipeline.translate_text("안녕", user_id=7)
+
+        mock_fetch.assert_called_once_with(7)
 
     @patch("web_pipeline.db_glossary.fetch_glossary_rows")
     @patch("web_pipeline.build_generate_fns")
@@ -188,19 +197,3 @@ class TranslateTextTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class PendingSuggestionFetchTests(unittest.TestCase):
-    def test_missing_table_means_no_pending_suggestions(self):
-        """Code deployed before the GlossarySuggestion migration must not break analyze."""
-        import psycopg
-        import db_glossary
-        from unittest.mock import MagicMock
-
-        cursor = MagicMock()
-        cursor.execute.side_effect = psycopg.errors.UndefinedTable('relation "GlossarySuggestion" does not exist')
-        conn = MagicMock()
-        conn.cursor.return_value.__enter__.return_value = cursor
-        with patch("db_glossary.get_connection") as mock_conn:
-            mock_conn.return_value.__enter__.return_value = conn
-            self.assertEqual(db_glossary.fetch_pending_suggestion_koreans(), set())

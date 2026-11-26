@@ -150,6 +150,36 @@ def detect_conflicts(glossary_rows):
     return conflicts
 
 
+def term_rank(row):
+    """Priority 1..5 (1 = highest), None for rejected: 1 common, 2 org essential
+    approved, 3 org approved, 4 org pending, 5 reference."""
+    status = row.get("status", "approved").strip()
+    if status not in ("approved", "pending"):
+        return None
+    kind = row.get("book_kind")
+    if kind == "common":
+        return 1
+    if kind == "reference":
+        return 5
+    if status == "pending":
+        return 4
+    return 2 if row.get("essential") else 3
+
+
+def resolve_glossary(rows):
+    """Drop rejected rows, sort by (rank, ko_term), keep the first row per ko_term.
+    Row order then doubles as alias priority in match_terms."""
+    ranked = [(term_rank(r), r) for r in rows]
+    ranked = sorted(((k, r) for k, r in ranked if k is not None), key=lambda x: (x[0], x[1]["ko_term"]))
+    seen, out = set(), []
+    for _, r in ranked:
+        ko = r["ko_term"].strip()
+        if ko not in seen:
+            seen.add(ko)
+            out.append(r)
+    return out
+
+
 def match_terms(text, glossary_rows):
     """Find glossary terms (by ko_term or alias) appearing in text.
 
@@ -163,7 +193,7 @@ def match_terms(text, glossary_rows):
         en_term = row.get("en_term", "").strip()
         if not ko_term or not en_term:
             continue
-        if row.get("status", "approved").strip() != "approved":
+        if row.get("status", "approved").strip() in ("rejected", "deprecated"):
             continue
         if ko_term not in surface_map:
             surface_map[ko_term] = (ko_term, en_term, "ko_term")
