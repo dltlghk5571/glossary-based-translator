@@ -3,7 +3,7 @@ import { getSessionUserFromRequest } from "@/lib/auth";
 import { isReviewer } from "@/lib/permissions";
 import { classifyUpload, restrictEssential } from "@/lib/glossary-import";
 import { loadExistingTerms, readUploadFromForm, resolveUploadBook, uploadErrorResponse } from "@/lib/glossary-import-server";
-import { loadTypes } from "@/lib/glossary-server";
+import { loadTypes, toClientTerm } from "@/lib/glossary-server";
 
 export const runtime = "nodejs"; // exceljs + Prisma need Node, not edge
 export const dynamic = "force-dynamic"; // session-cookie-dependent response -- never let Vercel/Next cache this across users
@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
     const overlaps = preview.overlaps.map((o) => {
       const collisions = restrictEssential(o.collisions, existing, reviewer);
       const ids = new Set(collisions.map((c) => c.termId));
-      return { ...o, collisions, existing: existing.filter((t) => ids.has(t.id)) };
+      return { ...o, collisions, existing: existing.filter((t) => ids.has(t.id)).map((t) => toClientTerm(t, user)) };
     });
     return NextResponse.json({ ok: true, preview: { ...preview, overlaps }, canApply: true });
   } catch (err) {

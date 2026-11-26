@@ -556,3 +556,29 @@ test("PATCH: blank english is 400 missing_fields; empty or essential-only org_re
   assert.equal(row.status, "approved");
   assert.equal(row.approvedSnapshot, null);
 });
+
+test("upload (org_reviewer): taking over an approved term's alias makes it pending with a snapshot; reject restores", async () => {
+  const org = await orgId("org01");
+  const u = await createUser("org_reviewer", org);
+  const reviewer = await createUser("reviewer");
+  const holder = itestTerm();
+  const alias = itestTerm();
+  const holderId = await insertTerm(holder, "Holder", org, { aliases: `${alias}, keep` });
+  const file = await xlsx([[alias, "Takes alias", "일반"]]);
+
+  const preview = await upload("preview", u.id, file);
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.ok(preview.body.preview.overlaps[0].existing.every((t: object) => !("status" in t)));
+
+  const res = await upload("apply", u.id, file, { decisions: { [`${holderId}:${alias}`]: "replace" } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const after = await glossaryRow(holder);
+  assert.equal(after.aliases, "keep");
+  assert.equal(after.status, "pending");
+  assert.equal(after.approvedSnapshot.aliases, `${alias}, keep`);
+
+  const rev = await api(reviewer.id, "POST", `/api/glossary/${holderId}/review`, { action: "reject" });
+  assert.equal(rev.status, 200, JSON.stringify(rev.body));
+  const restored = await glossaryRow(holder);
+  assert.deepEqual([restored.aliases, restored.status], [`${alias}, keep`, "approved"]);
+});

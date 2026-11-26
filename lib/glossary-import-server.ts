@@ -122,10 +122,11 @@ export async function executePlans(tx: Tx, plans: ApplyPlan[], organizationId: n
     if (plan.kind === "skip") continue;
     planSurfaces(plan).forEach((s) => touched.add(s));
     for (const removal of plan.aliasRemovals) {
-      const term = await tx.glossary.findFirst({ where: { id: removal.termId, organizationId }, select: { aliases: true } });
-      if (!term) continue;
+      const term = await loadTermScope(removal.termId, tx);
+      if (!term || term.organizationId !== organizationId) continue;
       const aliases = splitAliases(term.aliases).filter((a) => a !== removal.surface).join(", ");
-      await tx.glossary.update({ where: { id: removal.termId }, data: { aliases } });
+      // Same rule as any edit: a non-reviewer's change snapshots the approved text and goes pending.
+      await tx.glossary.update({ where: { id: term.id }, data: dbData(applyEdit(term, { aliases }, actorRole)) });
     }
     if (plan.kind === "update") {
       const current = await loadTermScope(plan.existingId as number, tx);
