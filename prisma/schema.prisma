@@ -12,9 +12,34 @@ datasource db {
   provider = "postgresql"
 }
 
+// kind: "common" (shared book), "reference" (read-only), "org" (one per organization)
+model Organization {
+  id   Int    @id @default(autoincrement())
+  code String @unique
+  name String @unique
+  kind String
+
+  users User[]
+  terms Glossary[]
+}
+
+model GlossaryType {
+  value     String @id
+  label     String @unique
+  sortOrder Int
+}
+
+model Feedback {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message   String
+  createdAt DateTime @default(now())
+}
+
 model Glossary {
-  id          Int      @id @default(autoincrement())
-  korean      String   @unique
+  id          Int     @id @default(autoincrement())
+  korean      String
   english     String
   description String?
   category    String?
@@ -22,48 +47,34 @@ model Glossary {
   // Used by the translation pipeline's glossary matching/audit (glossary_manager.py):
   // type/status classify the entry, aliases lets alternate Korean surface forms match,
   // status="approved" is required for a term to be force-matched during translation.
-  type        String   @default("General")
-  aliases     String   @default("")
-  usageNote   String   @default("")
-  status      String   @default("approved")
-  source      String   @default("user")
-  lastContext String   @default("")
+  type        String @default("General")
+  aliases     String @default("")
+  usageNote   String @default("")
+  status      String @default("approved")
+  source      String @default("user")
+  lastContext String @default("")
 
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  essential        Boolean @default(false)
+  approvedSnapshot Json?
 
+  organizationId Int
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, korean])
+  @@index([organizationId])
   @@index([korean])
   @@index([english])
   @@index([status])
-}
-
-// Regular-user and translate-flow suggestions waiting for a reviewer.
-// Never read by the translation matcher; a reviewer accepting one writes Glossary.
-model GlossarySuggestion {
-  id           Int       @id @default(autoincrement())
-  korean       String
-  english      String
-  type         String    @default("General")
-  aliases      String    @default("")
-  usageNote    String    @default("")
-  lastContext  String    @default("")
-  source       String // "excel" | "translation_flow"
-  status       String    @default("pending") // "pending" | "accepted" | "rejected"
-  userId       Int
-  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  reviewedById Int?
-  reviewedAt   DateTime?
-  createdAt    DateTime  @default(now())
-
-  @@index([status])
-  @@index([korean])
 }
 
 model User {
   id           Int      @id @default(autoincrement())
   username     String   @unique
   passwordHash String
-  role         String   @default("user") // "admin" | "user"
+  role         String   @default("org_user") // "admin" | "reviewer" | "org_user"
   suspended    Boolean  @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -75,16 +86,19 @@ model User {
 
   topUpRequests TokenTopUpRequest[]
   translations  Translation[]
-  glossarySuggestions GlossarySuggestion[]
+  feedbacks     Feedback[]
+
+  organizationId Int?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
 
   @@index([role])
 }
 
 model Translation {
-  id             Int      @id @default(autoincrement())
+  id             Int    @id @default(autoincrement())
   sourceText     String
   translatedText String
-  status         String   @default("draft")
+  status         String @default("draft")
 
   // Audit trail for the backoffice: what a translation run produced and cost.
   warnings     Json? // string[] from the audit report (glossary violations, dropped dates/URLs/etc.)
