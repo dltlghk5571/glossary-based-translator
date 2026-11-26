@@ -1,10 +1,26 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { adminListQuotas, adminListTopUps, adminResolveTopUp, adminUpdateQuotaLimit } from "@/lib/api";
-import type { OrgQuota, TopUpRequest } from "@/lib/types";
+import { adminListQuotas, adminListTopUps, errorText, listOrganizations, adminResolveTopUp, adminUpdateQuotaLimit } from "@/lib/api";
+import type { OrganizationInfo, OrgQuota, TopUpRequest } from "@/lib/types";
 
-type AdminUser = { id: number; username: string; role: string; suspended: boolean; createdAt: string };
+type AdminUser = {
+  id: number;
+  username: string;
+  role: string;
+  suspended: boolean;
+  createdAt: string;
+  organizationId: number | null;
+  organization: { name: string } | null;
+};
+
+const ROLE_OPTIONS = [
+  ["admin", "관리자"],
+  ["reviewer", "검토자"],
+  ["org_reviewer", "기구 검토자"],
+  ["org_user", "기구 사용자"],
+] as const;
+const needsOrg = (role: string) => role.startsWith("org_");
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) } });
@@ -18,7 +34,9 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [newUsername, setNewUsername] = useState("");
-  const [newRole, setNewRole] = useState<"user" | "editor" | "admin">("user");
+  const [newRole, setNewRole] = useState<string>("org_user");
+  const [newOrgId, setNewOrgId] = useState("");
+  const [orgList, setOrgList] = useState<OrganizationInfo[]>([]);
   const [issuedCredential, setIssuedCredential] = useState<{ username: string; password: string } | null>(null);
   const [creating, setCreating] = useState(false);
   const [orgs, setOrgs] = useState<OrgQuota[]>([]);
@@ -50,6 +68,7 @@ export default function AdminPage() {
 
   useEffect(() => {
     load();
+    listOrganizations().then((r) => setOrgList(r.organizations.filter((o) => o.kind === "org"))).catch(() => {});
     loadQuotaData();
   }, []);
 
@@ -61,17 +80,28 @@ export default function AdminPage() {
     try {
       const { user, password } = await request<{ user: AdminUser; password: string }>("/api/admin/users", {
         method: "POST",
-        body: JSON.stringify({ username: newUsername.trim(), role: newRole }),
+        body: JSON.stringify({ username: newUsername.trim(), role: newRole, organizationId: needsOrg(newRole) ? Number(newOrgId) : null }),
       });
       setIssuedCredential({ username: user.username, password });
       setNewUsername("");
-      setNewRole("user");
+      setNewRole("org_user");
+      setNewOrgId("");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create user");
+      setError(errorText(err));
     } finally {
       setCreating(false);
     }
+  }
+
+  async function handleChangeMembership(id: number, patch: { role?: string; organizationId?: number | null }) {
+    setError("");
+    try {
+      await request(`/api/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+    } catch (err) {
+      setError(errorText(err));
+    }
+    await load();
   }
 
   async function handleResetPassword(id: number) {
@@ -153,14 +183,25 @@ export default function AdminPage() {
               <input value={newUsername} onChange={(e) => setNewUsername(e.target.value)} placeholder="username" />
             </label>
             <label className="field" style={{ marginBottom: 0 }}>
-              <span>Role</span>
-              <select value={newRole} onChange={(e) => setNewRole(e.target.value as "user" | "editor" | "admin")}>
-                <option value="user">user</option>
-                <option value="editor">editor</option>
-                <option value="admin">admin</option>
+              <span>권한</span>
+              <select value={newRole} onChange={(e) => setNewRole(e.target.value)}>
+                {ROLE_OPTIONS.map(([v, label]) => (
+                  <option key={v} value={v}>{label}</option>
+                ))}
               </select>
             </label>
-            <button type="submit" className="btn btn-primary" disabled={creating || !newUsername.trim()}>
+            {needsOrg(newRole) && (
+              <label className="field" style={{ marginBottom: 0 }}>
+                <span>소속 기구</span>
+                <select value={newOrgId} onChange={(e) => setNewOrgId(e.target.value)}>
+                  <option value="">선택하세요</option>
+                  {orgList.map((o) => (
+                    <option key={o.id} value={o.id}>{o.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <button type="submit" className="btn btn-primary" disabled={creating || !newUsername.trim() || (needsOrg(newRole) && !newOrgId)}>
               {creating ? "Creating..." : "Create"}
             </button>
           </div>
@@ -188,7 +229,8 @@ export default function AdminPage() {
               <thead>
                 <tr>
                   <th>Username</th>
-                  <th>Role</th>
+                  <th>권한</th>
+                  <th>소속 기구</th>
                   <th>Status</th>
                   <th>Created</th>
                   <th>Actions</th>
@@ -199,7 +241,26 @@ export default function AdminPage() {
                   <tr key={u.id}>
                     <td>{u.username}</td>
                     <td>
-                      <span className={`badge ${u.role === "admin" ? "badge-admin" : ""}`}>{u.role}</span>
+                      <select value={u.role} onChange={(e) => handleChangeMembership(u.id, { role: e.target.value })}>
+                        {ROLE_OPTIONS.map(([v, label]) => (
+                          <option key={v} value={v}>{label}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      {needsOrg(u.role) ? (
+                        <select
+                          value={u.organizationId ?? ""}
+                          onChange={(e) => handleChangeMembership(u.id, { organizationId: Number(e.target.value) })}
+                        >
+                          {u.organizationId === null && <option value="">선택하세요</option>}
+                          {orgList.map((o) => (
+                            <option key={o.id} value={o.id}>{o.name}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="hint">-</span>
+                      )}
                     </td>
                     <td>
                       {u.suspended ? <span className="badge badge-deprecated">suspended</span> : <span className="hint">active</span>}

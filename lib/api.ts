@@ -193,13 +193,15 @@ const ERROR_TEXT: Record<string, string> = {
   empty_patch: "바뀐 내용이 없습니다.",
   not_pending: "이미 처리된 용어입니다.",
   no_organization: "소속 기구가 없는 계정입니다.",
-  organization_required: "올릴 단어장(공통 또는 기구)을 먼저 선택하세요.",
+  organization_required: "소속 기구(또는 올릴 단어장)를 먼저 선택하세요.",
   organization_not_found: "단어장을 찾을 수 없습니다.",
   unreadable: "엑셀 파일을 읽을 수 없습니다",
   no_sheet: "'용어집' 시트가 없습니다",
   missing_header: "필수 제목(한국어 용어, 영어 번역)이 없습니다",
   too_many_rows: "한 번에 2,000행까지 올릴 수 있습니다",
   too_large: "파일은 2MB까지 올릴 수 있습니다",
+  invalid_role: "알 수 없는 권한입니다.",
+  last_admin: "마지막 관리자의 권한은 바꿀 수 없습니다.",
   surface_conflict: "다른 사람이 방금 용어집을 바꿨습니다. 다시 미리보기 해주세요",
 };
 

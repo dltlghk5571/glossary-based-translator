@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ROLES, isReviewer, canCreateIn, canWriteTerm, canUpload, canAddFromTranslation, visibleBookFilter } from "./permissions.ts";
+import { ROLES, validateMembership,isReviewer, canCreateIn, canWriteTerm, canUpload, canAddFromTranslation, visibleBookFilter } from "./permissions.ts";
 
 const own = { organizationId: 5, bookKind: "org", essential: false } as const;
 test("org_reviewer writes own non-essential org term only", () => {
@@ -41,4 +41,13 @@ test("unknown role and null actor get nothing", () => {
 test("visibleBookFilter", () => {
   assert.deepEqual(visibleBookFilter({ role: "admin", organizationId: null }), { all: true });
   assert.deepEqual(visibleBookFilter({ role: "org_user", organizationId: 5 }), { organizationIds: "own", kinds: ["common", "reference", "org"] });
+});
+
+test("validateMembership: role/organization rule", () => {
+  assert.equal(validateMembership("editor", null), "invalid_role");
+  assert.equal(validateMembership("org_user", null), "organization_required");
+  assert.equal(validateMembership("org_reviewer", { kind: "common" }), "organization_required");
+  assert.equal(validateMembership("org_user", { kind: "org" }), null);
+  assert.equal(validateMembership("reviewer", null), null);
+  assert.equal(validateMembership("admin", { kind: "org" }), null);
 });

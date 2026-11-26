@@ -22,6 +22,13 @@ export function canWriteTerm(a: Actor | null, t: TermScope): boolean {
   return a.role === "org_reviewer" && t.bookKind === "org" && !t.essential && a.organizationId === t.organizationId;
 }
 
+// Shared by admin user POST/PATCH. `org` is the referenced Organization row (or null).
+export function validateMembership(role: string, org: { kind: string } | null): "invalid_role" | "organization_required" | null {
+  if (!(ROLES as readonly string[]).includes(role)) return "invalid_role";
+  if ((role === "org_reviewer" || role === "org_user") && org?.kind !== "org") return "organization_required";
+  return null;
+}
+
 export const canSetEssential = isReviewer;
 
 export function canUpload(a: Actor | null): boolean {

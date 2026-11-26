@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generatePassword, getSessionUserFromRequest, hashPassword } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { validateMembership } from "@/lib/permissions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic"; // session-cookie-dependent response -- never let Vercel/Next cache this across users
@@ -71,6 +72,27 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       where: { id },
       data: { suspended: body.suspended },
       select: { id: true, username: true, role: true, suspended: true, createdAt: true },
+    });
+    return NextResponse.json({ ok: true, user });
+  }
+
+  if (body.role !== undefined || body.organizationId !== undefined) {
+    const target = await prisma.user.findUnique({ where: { id } });
+    if (!target) {
+      return NextResponse.json({ ok: false, error: "user not found" }, { status: 404 });
+    }
+    const role = body.role !== undefined ? String(body.role) : target.role;
+    const orgId = body.organizationId !== undefined ? body.organizationId : target.organizationId;
+    const org = Number.isInteger(orgId) ? await prisma.organization.findUnique({ where: { id: orgId } }) : null;
+    const bad = validateMembership(role, org);
+    if (bad) return NextResponse.json({ ok: false, error: bad }, { status: 400 });
+    if (target.role === "admin" && role !== "admin" && (await prisma.user.count({ where: { role: "admin" } })) <= 1) {
+      return NextResponse.json({ ok: false, error: "last_admin" }, { status: 400 });
+    }
+    const user = await prisma.user.update({
+      where: { id },
+      data: { role, organizationId: role.startsWith("org_") ? org!.id : null },
+      select: { id: true, username: true, role: true, organizationId: true, suspended: true, createdAt: true },
     });
     return NextResponse.json({ ok: true, user });
   }

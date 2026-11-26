@@ -669,3 +669,70 @@ test("rejected terms: org_user does not see them in list or export; reviewer doe
   assert.ok(!(await csv(u.id)).includes(korean));
   assert.ok((await csv(reviewer.id)).includes(korean));
 });
+
+// ---- admin users ----
+
+async function adminCall(method: string, path: string, body?: unknown) {
+  const admin = await createUser("admin");
+  const res = await fetch(`${BASE_URL}/api/admin/users${path}`, {
+    method,
+    headers: { Cookie: sessionCookie(admin.id), "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, json: await res.json() };
+}
+
+async function adminCreate(body: Record<string, unknown>) {
+  const r = await adminCall("POST", "", { username: `__itest_au_${randomUUID()}`, ...body });
+  if (r.json.user) testUserIds.push(r.json.user.id);
+  return r;
+}
+
+test("admin users: org_user without organization is 400 organization_required", async () => {
+  const r = await adminCreate({ role: "org_user" });
+  assert.equal(r.status, 400);
+  assert.equal(r.json.error, "organization_required");
+  const common = await db.query(`SELECT id FROM "Organization" WHERE kind <> 'org' LIMIT 1`);
+  const r2 = await adminCreate({ role: "org_user", organizationId: common.rows[0].id });
+  assert.equal(r2.json.error, "organization_required");
+});
+
+test("admin users: reviewer is stored with organizationId null even if one is sent", async () => {
+  const r = await adminCreate({ role: "reviewer", organizationId: await orgId("org01") });
+  assert.equal(r.status, 200);
+  const { rows } = await db.query(`SELECT "organizationId" FROM "User" WHERE id = $1`, [r.json.user.id]);
+  assert.equal(rows[0].organizationId, null);
+});
+
+test("admin users: PATCH moves a user to another org; role change to reviewer clears it", async () => {
+  const org1 = await orgId("org01");
+  const org2 = await orgId("org02");
+  const r = await adminCreate({ role: "org_user", organizationId: org1 });
+  assert.equal(r.status, 200);
+  const m = await adminCall("PATCH", `/${r.json.user.id}`, { organizationId: org2 });
+  assert.equal(m.status, 200);
+  const q = () => db.query(`SELECT role, "organizationId" FROM "User" WHERE id = $1`, [r.json.user.id]);
+  assert.equal((await q()).rows[0].organizationId, org2);
+  const bad = await adminCall("PATCH", `/${r.json.user.id}`, { role: "bogus" });
+  assert.equal(bad.json.error, "invalid_role");
+  const c = await adminCall("PATCH", `/${r.json.user.id}`, { role: "reviewer" });
+  assert.equal(c.status, 200);
+  assert.deepEqual((await q()).rows[0], { role: "reviewer", organizationId: null });
+  const back = await adminCall("PATCH", `/${r.json.user.id}`, { role: "org_user" });
+  assert.equal(back.json.error, "organization_required");
+});
+
+test("admin users: legacy role 'editor' is rejected", async () => {
+  const r = await adminCreate({ role: "editor" });
+  assert.equal(r.status, 400);
+  assert.equal(r.json.error, "invalid_role");
+});
+
+test("admin users: GET includes organization name", async () => {
+  const org = await orgId("org01");
+  const r = await adminCreate({ role: "org_user", organizationId: org });
+  const list = await adminCall("GET", "");
+  const u = list.json.users.find((x: { id: number }) => x.id === r.json.user.id);
+  assert.equal(u.organizationId, org);
+  assert.ok(u.organization.name);
+});
