@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { canEditGlossary, getSessionUserFromRequest } from "@/lib/auth";
+import { getSessionUserFromRequest } from "@/lib/auth";
+import { isReviewer } from "@/lib/permissions";
 import { classifyUpload, planApply } from "@/lib/glossary-import";
 import {
   APPLY_TX_OPTIONS,
@@ -28,7 +29,7 @@ export async function POST(request: NextRequest) {
     const rows = await readUploadFromForm(form);
     const decisions = parseDecisions(form.get("decisions"));
 
-    if (!canEditGlossary(user)) {
+    if (!isReviewer(user)) {
       const preview = classifyUpload(rows, await loadExistingTerms());
       const valid = [...preview.newRows, ...preview.overlaps.map((o) => o.row)];
       await prisma.$transaction(async (tx) => {

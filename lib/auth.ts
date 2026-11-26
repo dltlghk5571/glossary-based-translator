@@ -56,19 +56,14 @@ function verifiedUserId(cookieValue: string | undefined): number | null {
   return userId;
 }
 
-export type SessionUser = { id: number; username: string; role: string };
-
-// "editor" can manage glossary content (create/edit/delete terms) but not user accounts.
-export function canEditGlossary(user: SessionUser | null): boolean {
-  return !!user && (user.role === "admin" || user.role === "editor");
-}
+export type SessionUser = { id: number; username: string; role: string; organizationId: number | null };
 
 export async function getSessionUser(cookieValue: string | undefined): Promise<SessionUser | null> {
   const userId = verifiedUserId(cookieValue);
   if (userId === null) return null;
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, username: true, role: true, suspended: true },
+    select: { id: true, username: true, role: true, organizationId: true, suspended: true },
   });
   if (!user || user.suspended) return null;
   return user;

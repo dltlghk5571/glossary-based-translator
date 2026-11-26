@@ -1,4 +1,4 @@
-import type { AnalyzeResult, GlossaryTerm, OrgQuota, QuotaInfo, TopUpRequest, TranslateResult, TranslationHistoryEntry, UploadPreviewResponse, SuggestionItem } from "./types";
+import type { AnalyzeResult, GlossaryTerm, OrgQuota, QuotaInfo, TopUpRequest, TranslateResult, TranslationHistoryEntry, UploadPreviewResponse } from "./types";
 import type { Decision } from "./glossary-import";
 
 export class QuotaExceededClientError extends Error {
@@ -55,13 +55,6 @@ export function translate(text: string) {
   return request<TranslateResult>("/api/translate", {
     method: "POST",
     body: JSON.stringify({ text }),
-  });
-}
-
-export function approveTerm(term: Partial<GlossaryTerm>) {
-  return request<{ ok: true; term: GlossaryTerm }>("/api/glossary/approve", {
-    method: "POST",
-    body: JSON.stringify(term),
   });
 }
 
@@ -145,22 +138,4 @@ export function applyGlossaryUpload(file: File, decisions: Record<string, Decisi
     | { ok: true; mode: "applied"; counts: { added: number; replaced: number; kept: number; excluded: number } }
     | { ok: true; mode: "suggested"; counts: { suggested: number; excluded: number } }
   >("/api/glossary/import/apply", { method: "POST", body: uploadForm(file, decisions) });
-}
-
-export function listSuggestions() {
-  return request<{ ok: true; suggestions: SuggestionItem[] }>("/api/glossary/suggestions");
-}
-
-// `seenCollisions`: the collision keys shown to the reviewer -- the server
-// refuses (409 collisions_changed) if it now finds one they didn't see.
-export function decideSuggestion(
-  id: number,
-  action: "accept" | "reject",
-  decisions: Record<string, Decision> | undefined,
-  seenCollisions: string[]
-) {
-  return request<{ ok: true; result: "accepted" | "rejected" }>(`/api/glossary/suggestions/${id}`, {
-    method: "POST",
-    body: JSON.stringify({ action, decisions, seenCollisions }),
-  });
 }

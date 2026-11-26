@@ -100,17 +100,3 @@ export type UploadPreviewResponse = {
   preview: Omit<UploadPreview, "overlaps"> & { overlaps: (UploadPreview["overlaps"][number] & { existing: ExistingTerm[] })[] };
   canApply: boolean;
 };
-
-export type SuggestionItem = {
-  id: number;
-  korean: string;
-  english: string;
-  type: string;
-  aliases: string;
-  usageNote: string;
-  source: "excel" | "translation_flow";
-  createdAt: string;
-  username: string;
-  collisions: Collision[];
-  existing: ExistingTerm[];
-};

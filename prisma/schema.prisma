@@ -74,7 +74,7 @@ model User {
   id           Int      @id @default(autoincrement())
   username     String   @unique
   passwordHash String
-  role         String   @default("org_user") // "admin" | "reviewer" | "org_user"
+  role         String   @default("org_user") // "admin" | "reviewer" | "org_reviewer" | "org_user"
   suspended    Boolean  @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt

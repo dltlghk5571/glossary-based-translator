@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { canEditGlossary, getSessionUserFromRequest } from "@/lib/auth";
+import { getSessionUserFromRequest } from "@/lib/auth";
+import { isReviewer } from "@/lib/permissions";
 import { classifyUpload } from "@/lib/glossary-import";
 import { loadExistingTerms, readUploadFromForm, uploadErrorResponse } from "@/lib/glossary-import-server";
 
@@ -20,7 +21,7 @@ export async function POST(request: NextRequest) {
       const ids = new Set(o.collisions.map((c) => c.termId));
       return { ...o, existing: existing.filter((t) => ids.has(t.id)) };
     });
-    return NextResponse.json({ ok: true, preview: { ...preview, overlaps }, canApply: canEditGlossary(user) });
+    return NextResponse.json({ ok: true, preview: { ...preview, overlaps }, canApply: isReviewer(user) });
   } catch (err) {
     const mapped = uploadErrorResponse(err);
     if (mapped) return NextResponse.json(mapped.body, { status: mapped.status });
