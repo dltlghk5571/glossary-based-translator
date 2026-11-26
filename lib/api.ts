@@ -58,12 +58,18 @@ export function translate(text: string) {
   });
 }
 
-// Used from the translate flow -- lands in the reviewers' 제안함 as a pending
-// suggestion; never changes the glossary itself.
-export function suggestTerm(term: Partial<GlossaryTerm>) {
-  return request<{ ok: true; suggestion: { id: number } }>("/api/glossary/suggest", {
+// Translate flow: adds a missing term to the caller's own org book as pending.
+export function addTermFromTranslation(body: {
+  korean: string;
+  english: string;
+  type: string;
+  description?: string;
+  aliases?: string;
+  lastContext?: string;
+}) {
+  return request<{ ok: true; unchanged?: true }>("/api/glossary/suggest", {
     method: "POST",
-    body: JSON.stringify(term),
+    body: JSON.stringify(body),
   });
 }
 

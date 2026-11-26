@@ -1,11 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { analyze, getQuota, QuotaExceededClientError, requestTopUp, suggestTerm, translate } from "@/lib/api";
-import type { AnalyzeResult, CandidateTerm, QuotaInfo, TranslateResult } from "@/lib/types";
+import { analyze, getQuota, QuotaExceededClientError, listGlossaryTypes, requestTopUp, addTermFromTranslation, translate } from "@/lib/api";
+import type { AnalyzeResult, CandidateTerm, GlossaryTypeOption, QuotaInfo, TranslateResult } from "@/lib/types";
 import TranslationPanel from "@/components/TranslationPanel";
 
-type MissingEdit = { en_term: string; aliases: string };
+type MissingEdit = { en_term: string; aliases: string; register: boolean; type: string; description: string };
+
+const SAVE_ERRORS: Record<string, string> = {
+  no_organization: "소속 기구가 없는 계정은 단어장에 등록할 수 없어요. 'AI 임의 번역'을 선택해 주세요.",
+  missing_description: "영문 표기와 설명(내부·기타)을 채워 주세요.",
+  missing_fields: "영문 표기와 설명(내부·기타)을 채워 주세요.",
+  unknown_type: "알 수 없는 Type이에요. 목록에서 다시 선택해 주세요.",
+};
 type Phase = "idle" | "analyzing" | "reviewing" | "translating";
 
 export default function TranslatePage() {
@@ -15,6 +22,7 @@ export default function TranslatePage() {
   const [edits, setEdits] = useState<Record<string, MissingEdit>>({});
   const [translateResult, setTranslateResult] = useState<TranslateResult | null>(null);
   const [error, setError] = useState("");
+  const [types, setTypes] = useState<GlossaryTypeOption[]>([]);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [blockedQuota, setBlockedQuota] = useState<{ limit: number; used: number; bonus: number; remaining: number } | null>(null);
   const [topUpNote, setTopUpNote] = useState("");
@@ -31,6 +39,7 @@ export default function TranslatePage() {
 
   useEffect(() => {
     loadQuota();
+    listGlossaryTypes().then((r) => setTypes(r.types)).catch(() => {});
   }, []);
 
   const busy = phase === "analyzing" || phase === "translating";
@@ -70,7 +79,14 @@ export default function TranslatePage() {
       setAnalyzeResult(result);
       const initial: Record<string, MissingEdit> = {};
       for (const t of result.missing_terms) {
-        initial[t.ko_term] = { en_term: t.suggested_translation || "", aliases: "" };
+        const known = types.some((o) => o.value === t.type);
+        initial[t.ko_term] = {
+          en_term: t.suggested_translation || "",
+          aliases: "",
+          register: true,
+          type: known ? (t.type as string) : "General",
+          description: "",
+        };
       }
       setEdits(initial);
       setPhase("reviewing");
@@ -85,7 +101,7 @@ export default function TranslatePage() {
     }
   }
 
-  function updateEdit(koTerm: string, field: keyof MissingEdit, value: string) {
+  function updateEdit(koTerm: string, field: keyof MissingEdit, value: string | boolean) {
     setEdits((prev) => ({ ...prev, [koTerm]: { ...prev[koTerm], [field]: value } }));
   }
 
@@ -102,24 +118,30 @@ export default function TranslatePage() {
     }
   }
 
+  const incomplete = Object.values(edits).some(
+    (e) => e.register && (!e.en_term.trim() || (e.type === "Internal" && !e.description.trim()))
+  );
+
   async function handleSaveAndTranslate() {
     if (!analyzeResult) return;
     setError("");
     try {
       for (const term of analyzeResult.missing_terms) {
         const edit = edits[term.ko_term];
-        if (!edit || !edit.en_term.trim()) continue;
-        await suggestTerm({
+        if (!edit || !edit.register) continue;
+        await addTermFromTranslation({
           korean: term.ko_term,
           english: edit.en_term.trim(),
-          type: term.type || "General",
+          type: edit.type,
+          description: edit.type === "Internal" ? edit.description.trim() : undefined,
           aliases: edit.aliases.trim(),
           lastContext: term.context_sentence || "",
         });
       }
       await runTranslate();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
+      const msg = err instanceof Error ? err.message : "";
+      setError(SAVE_ERRORS[msg] ?? "저장하지 못했어요. 잠시 후 다시 시도해 주세요.");
       setPhase("reviewing");
     }
   }
@@ -157,7 +179,7 @@ export default function TranslatePage() {
         <section className="card" style={{ marginTop: 16 }}>
           <h2 style={{ marginTop: 0, fontSize: 15 }}>Missing Glossary Terms ({analyzeResult.missing_terms.length})</h2>
           <p className="hint">번역 전에 아래 용어의 공식 영문 번역을 확인/입력하고 저장하면 이어서 번역이 진행됩니다.</p>
-          <p className="hint">저장된 용어는 검수자의 제안함으로 보내지며, 검수자가 승인하면 용어집에 반영됩니다.</p>
+          <p className="hint">'단어장에 등록'한 용어는 우리 기구 단어장에 승인 대기로 저장되고 이번 번역에 바로 쓰입니다. 'AI 임의 번역'은 저장하지 않습니다.</p>
           <div className="table-wrap">
             <table className="table">
               <thead>
@@ -166,6 +188,8 @@ export default function TranslatePage() {
                   <th>Suggested</th>
                   <th>English (en_term)</th>
                   <th>Aliases</th>
+                  <th>등록</th>
+                  <th>Type</th>
                 </tr>
               </thead>
               <tbody>
@@ -186,15 +210,39 @@ export default function TranslatePage() {
                           placeholder="comma,separated"
                         />
                       </td>
+                      <td>
+                        <label>
+                          <input type="radio" name={`reg-${t.ko_term}`} checked={edit.register} onChange={() => updateEdit(t.ko_term, "register", true)} /> 단어장에 등록
+                        </label>{" "}
+                        <label>
+                          <input type="radio" name={`reg-${t.ko_term}`} checked={!edit.register} onChange={() => updateEdit(t.ko_term, "register", false)} /> AI 임의 번역
+                        </label>
+                      </td>
+                      <td>
+                        <select value={edit.type} disabled={!edit.register} onChange={(e) => updateEdit(t.ko_term, "type", e.target.value)}>
+                          {(types.length ? types : [{ value: "General", label: "General" }]).map((o) => (
+                            <option key={o.value} value={o.value}>{o.label}</option>
+                          ))}
+                        </select>
+                        {edit.register && edit.type === "Internal" && (
+                          <input
+                            value={edit.description}
+                            onChange={(e) => updateEdit(t.ko_term, "description", e.target.value)}
+                            placeholder="설명"
+                            style={{ marginTop: 4 }}
+                          />
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
-          <button className="btn btn-primary" onClick={handleSaveAndTranslate} disabled={busy} style={{ marginTop: 12 }}>
+          <button className="btn btn-primary" onClick={handleSaveAndTranslate} disabled={busy || incomplete} style={{ marginTop: 12 }}>
             Save &amp; Translate
           </button>
+          {incomplete && <p className="error-text">영문 표기와 설명(내부·기타)을 채워 주세요.</p>}
         </section>
       )}
 

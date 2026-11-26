@@ -582,3 +582,72 @@ test("upload (org_reviewer): taking over an approved term's alias makes it pendi
   const restored = await glossaryRow(holder);
   assert.deepEqual([restored.aliases, restored.status], [`${alias}, keep`, "approved"]);
 });
+
+// ---- translation-flow suggest ----
+
+const suggest = (userId: number, body: Record<string, unknown>) => api(userId, "POST", "/api/glossary/suggest", body);
+
+async function ownRow(korean: string, organizationId: number) {
+  const { rows } = await db.query(
+    `SELECT english, status, essential, source, "organizationId" FROM "Glossary" WHERE korean = $1 AND "organizationId" = $2`,
+    [korean, organizationId]
+  );
+  return rows[0];
+}
+
+test("suggest: org_user adds pending term to own org book", async () => {
+  const org = await orgId("org01");
+  const user = await createUser("org_user", org);
+  const korean = itestTerm();
+  const res = await suggest(user.id, { korean, english: "Alpha", type: "General", lastContext: "ctx" });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const row = await ownRow(korean, org);
+  assert.equal(row.status, "pending");
+  assert.equal(row.essential, false);
+  assert.equal(row.source, "translation_flow");
+});
+
+test("suggest: unauthenticated is 401; account without organization is 400 no_organization", async () => {
+  const res = await fetch(`${BASE_URL}/api/glossary/suggest`, { method: "POST", body: "{}" });
+  assert.equal(res.status, 401);
+  const reviewer = await createUser("reviewer");
+  const r = await suggest(reviewer.id, { korean: itestTerm(), english: "X", type: "General" });
+  assert.equal(r.status, 400);
+  assert.equal(r.body.error, "no_organization");
+});
+
+test("suggest: existing approved term in own book is left unchanged", async () => {
+  const org = await orgId("org01");
+  const user = await createUser("org_user", org);
+  const korean = itestTerm();
+  await insertTerm(korean, "Original", org, { status: "approved" });
+  const res = await suggest(user.id, { korean, english: "Changed", type: "General" });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.unchanged, true);
+  const row = await ownRow(korean, org);
+  assert.equal(row.english, "Original");
+  assert.equal(row.status, "approved");
+});
+
+test("suggest: rejected term comes back as pending with the new english", async () => {
+  const org = await orgId("org01");
+  const user = await createUser("org_user", org);
+  const korean = itestTerm();
+  await insertTerm(korean, "Old", org, { status: "rejected" });
+  const res = await suggest(user.id, { korean, english: "New", type: "General" });
+  assert.equal(res.status, 200);
+  const row = await ownRow(korean, org);
+  assert.equal(row.english, "New");
+  assert.equal(row.status, "pending");
+});
+
+test("suggest: Internal without description is 400; missing english is 400 missing_fields", async () => {
+  const org = await orgId("org01");
+  const user = await createUser("org_user", org);
+  const korean = itestTerm();
+  const res = await suggest(user.id, { korean, english: "Z", type: "Internal" });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error, "missing_description");
+  assert.equal((await suggest(user.id, { korean, english: "", type: "General" })).body.error, "missing_fields");
+  assert.equal(await ownRow(korean, org), undefined);
+});
