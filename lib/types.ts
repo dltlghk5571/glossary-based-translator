@@ -53,10 +53,17 @@ export type GlossaryTerm = {
   type: string;
   aliases: string;
   usageNote: string;
-  status: string;
+  status?: string; // omitted for non-reviewers
+  approvedSnapshot?: unknown;
+  essential: boolean;
+  organizationId: number;
+  organization?: { id: number; name: string; kind: string };
   source: string;
   lastContext: string;
 };
+
+export type GlossaryTypeOption = { value: string; label: string };
+export type OrganizationInfo = { id: number; code: string; name: string; kind: "common" | "reference" | "org" };
 
 export type GlossaryStatus = "approved" | "pending_reference" | "deprecated";
 

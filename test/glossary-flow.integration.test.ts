@@ -1,4 +1,4 @@
-// Integration test for the glossary approve/suggest regression (see
+// Integration tests for the organization-scoped glossary API (see
 // lib/glossary.test.ts for the pure-logic unit tests). This spins up a real
 // `next dev` server and hits it over HTTP with forged session cookies. All
 // rows are prefixed "__itest_" and deleted in `after`, but this still runs
@@ -37,11 +37,16 @@ let db: Client;
 const testUserIds: number[] = [];
 const testTerms: string[] = [];
 
-async function createUser(role: string): Promise<{ id: number }> {
+async function orgId(code: string): Promise<number> {
+  const { rows } = await db.query(`SELECT id FROM "Organization" WHERE code = $1`, [code]);
+  return rows[0].id as number;
+}
+
+async function createUser(role: string, organizationId?: number): Promise<{ id: number }> {
   const username = `__itest_${role}_${randomUUID()}`;
   const { rows } = await db.query(
-    `INSERT INTO "User" (username, "passwordHash", role, "updatedAt") VALUES ($1, $2, $3, now()) RETURNING id`,
-    [username, "unused", role]
+    `INSERT INTO "User" (username, "passwordHash", role, "organizationId", "updatedAt") VALUES ($1, $2, $3, $4, now()) RETURNING id`,
+    [username, "unused", role, organizationId ?? null]
   );
   const id = rows[0].id as number;
   testUserIds.push(id);
@@ -86,126 +91,6 @@ after(async () => {
   }
   await db.end();
   server.kill();
-});
-
-async function suggest(userId: number, body: Record<string, unknown>) {
-  return fetch(`${BASE_URL}/api/glossary/suggest`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: sessionCookie(userId) },
-    body: JSON.stringify(body),
-  });
-}
-
-test("suggest: 'user' role lands in the suggestion box as translation_flow, never in Glossary", async () => {
-  const user = await createUser("user");
-  const korean = `__itest_term_${randomUUID()}`;
-  testTerms.push(korean);
-
-  const res = await suggest(user.id, { korean, english: "Foo", status: "approved", source: "admin", lastContext: "문맥" });
-  assert.equal(res.status, 200, await res.text());
-
-  const { rows } = await db.query(`SELECT 1 FROM "Glossary" WHERE korean = $1`, [korean]);
-  assert.equal(rows.length, 0);
-  const s = await db.query(`SELECT status, source, "lastContext" FROM "GlossarySuggestion" WHERE korean = $1`, [korean]);
-  assert.deepEqual(s.rows, [{ status: "pending", source: "translation_flow", lastContext: "문맥" }]);
-});
-
-test("suggest: an approved term is left exactly as it was (the overwrite regression)", async () => {
-  const user = await createUser("user");
-  const korean = `__itest_term_${randomUUID()}`;
-  testTerms.push(korean);
-  await db.query(
-    `INSERT INTO "Glossary" (korean, english, aliases, status, source, "updatedAt") VALUES ($1, 'Approved', 'a1', 'approved', 'user', now())`,
-    [korean]
-  );
-  const before = await db.query(`SELECT * FROM "Glossary" WHERE korean = $1`, [korean]);
-
-  const res = await suggest(user.id, { korean, english: "Different" });
-  assert.equal(res.status, 200, await res.text());
-
-  const after = await db.query(`SELECT * FROM "Glossary" WHERE korean = $1`, [korean]);
-  assert.deepEqual(after.rows, before.rows);
-});
-
-test("suggest: the same user's repeat suggestion updates it; another user's is separate", async () => {
-  const a = await createUser("user");
-  const b = await createUser("user");
-  const korean = `__itest_term_${randomUUID()}`;
-  testTerms.push(korean);
-
-  await suggest(a.id, { korean, english: "First" });
-  await suggest(a.id, { korean, english: "Second" });
-  await suggest(b.id, { korean, english: "Other" });
-
-  const { rows } = await db.query(
-    `SELECT "userId", english FROM "GlossarySuggestion" WHERE korean = $1 ORDER BY id`,
-    [korean]
-  );
-  assert.deepEqual(rows, [
-    { userId: a.id, english: "Second" },
-    { userId: b.id, english: "Other" },
-  ]);
-});
-
-test("suggest: anonymous request is rejected with 401 and nothing is written", async () => {
-  const korean = `__itest_term_${randomUUID()}`;
-
-  const res = await fetch(`${BASE_URL}/api/glossary/suggest`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ korean, english: "Foo" }),
-  });
-  assert.equal(res.status, 401);
-
-  const { rows } = await db.query(`SELECT 1 FROM "Glossary" WHERE korean = $1`, [korean]);
-  assert.equal(rows.length, 0);
-});
-
-test("approve: 'user' role is rejected with 401 and nothing is written -- the original regression", async () => {
-  const user = await createUser("user");
-  const korean = `__itest_term_${randomUUID()}`;
-
-  const res = await fetch(`${BASE_URL}/api/glossary/approve`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: sessionCookie(user.id) },
-    body: JSON.stringify({ korean, english: "Foo", status: "approved" }),
-  });
-  assert.equal(res.status, 401);
-
-  const { rows } = await db.query(`SELECT 1 FROM "Glossary" WHERE korean = $1`, [korean]);
-  assert.equal(rows.length, 0);
-});
-
-test("approve: 'editor' role can set status to approved directly", async () => {
-  const editor = await createUser("editor");
-  const korean = `__itest_term_${randomUUID()}`;
-  testTerms.push(korean);
-
-  const res = await fetch(`${BASE_URL}/api/glossary/approve`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: sessionCookie(editor.id) },
-    body: JSON.stringify({ korean, english: "Foo", status: "approved" }),
-  });
-  assert.equal(res.status, 200, await res.text());
-
-  const { rows } = await db.query(`SELECT status, source FROM "Glossary" WHERE korean = $1`, [korean]);
-  assert.equal(rows[0].status, "approved");
-});
-
-test("approve: 'admin' role can set status to approved directly", async () => {
-  const admin = await createUser("admin");
-  const korean = `__itest_term_${randomUUID()}`;
-  testTerms.push(korean);
-
-  const res = await fetch(`${BASE_URL}/api/glossary/approve`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: sessionCookie(admin.id) },
-    body: JSON.stringify({ korean, english: "Foo", status: "approved" }),
-  });
-  assert.equal(res.status, 200, await res.text());
-
-  const { rows } = await db.query(`SELECT status FROM "Glossary" WHERE korean = $1`, [korean]);
-  assert.equal(rows[0].status, "approved");
 });
 
 // ---- Excel upload (template / preview / apply) ----
@@ -347,124 +232,210 @@ test("apply (user): only creates pending suggestions, deduped per user on re-upl
   assert.ok(rows.every((r) => r.source === "excel" && r.status === "pending"));
 });
 
-// ---- Suggestion box ----
+// ---- Organization-scoped glossary CRUD / review / types ----
 
-async function listSuggestions(userId: number) {
-  const res = await fetch(`${BASE_URL}/api/glossary/suggestions`, { headers: { Cookie: sessionCookie(userId) } });
-  return { status: res.status, body: res.status === 200 ? await res.json() : null };
-}
-
-async function decide(userId: number, id: number, body: Record<string, unknown>) {
-  const res = await fetch(`${BASE_URL}/api/glossary/suggestions/${id}`, {
-    method: "POST",
+async function api(userId: number, method: string, path: string, body?: unknown) {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method,
     headers: { "Content-Type": "application/json", Cookie: sessionCookie(userId) },
-    body: JSON.stringify(body),
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return { status: res.status, body: await res.json() };
+  return { status: res.status, body: await res.json().catch(() => null) };
 }
 
-async function suggestionFor(korean: string) {
-  const { rows } = await db.query(`SELECT id, status, "reviewedById" FROM "GlossarySuggestion" WHERE korean = $1`, [korean]);
+async function termRow(korean: string) {
+  const { rows } = await db.query(
+    `SELECT id, english, status, essential, "approvedSnapshot" FROM "Glossary" WHERE korean = $1`,
+    [korean]
+  );
   return rows[0];
 }
 
-test("suggestions: regular users can't list them", async () => {
-  const user = await createUser("user");
-  assert.equal((await listSuggestions(user.id)).status, 401);
+const newBody = (organizationId: number, korean: string, extra: Record<string, unknown> = {}) => ({
+  organizationId,
+  korean,
+  english: "Eng",
+  type: "General",
+  ...extra,
 });
 
-test("suggestions: accepting a new term approves it and records the reviewer", async () => {
-  const user = await createUser("user");
-  const editor = await createUser("editor");
+test("org_reviewer creates pending non-essential term in own org; essential flag ignored", async () => {
+  const org = await orgId("org01");
+  const u = await createUser("org_reviewer", org);
   const korean = itestTerm();
-  await suggest(user.id, { korean, english: "Suggested" });
-
-  const { body } = await listSuggestions(editor.id);
-  const item = body.suggestions.find((s: { korean: string }) => s.korean === korean);
-  assert.deepEqual(item.collisions, []);
-
-  const res = await decide(editor.id, item.id, { action: "accept" });
-  assert.deepEqual(res.body, { ok: true, result: "accepted" });
-  assert.deepEqual(await glossaryRow(korean), { english: "Suggested", aliases: "", type: "General", status: "approved", source: "translation_flow" });
-  const s = await suggestionFor(korean);
-  assert.equal(s.status, "accepted");
-  assert.equal(s.reviewedById, editor.id);
-
-  assert.equal((await decide(editor.id, item.id, { action: "accept" })).status, 409);
+  const res = await api(u.id, "POST", "/api/glossary", newBody(org, korean, { essential: true }));
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  const row = await termRow(korean);
+  assert.equal(row.status, "pending");
+  assert.equal(row.essential, false);
 });
 
-test("suggestions: a term approved meanwhile shows as a collision and is kept by default", async () => {
-  const user = await createUser("user");
-  const editor = await createUser("editor");
-  const korean = itestTerm();
-  await suggest(user.id, { korean, english: "Suggested" });
-  const termId = await insertTerm(korean, "Approved meanwhile");
-
-  const { body } = await listSuggestions(editor.id);
-  const item = body.suggestions.find((s: { korean: string }) => s.korean === korean);
-  assert.deepEqual(item.collisions.map((c: { kind: string; termId: number }) => [c.kind, c.termId]), [["same_term", termId]]);
-  assert.equal(item.existing[0].english, "Approved meanwhile");
-
-  const res = await decide(editor.id, item.id, { action: "accept", seenCollisions: [`${termId}:${korean}`] });
-  assert.deepEqual(res.body, { ok: true, result: "rejected" });
-  assert.equal((await glossaryRow(korean)).english, "Approved meanwhile");
+test("org_reviewer cannot create in another org, common, or reference", async () => {
+  const u = await createUser("org_reviewer", await orgId("org01"));
+  for (const code of ["org02", "common", "reference"]) {
+    const korean = itestTerm();
+    const res = await api(u.id, "POST", "/api/glossary", newBody(await orgId(code), korean));
+    assert.equal(res.status, 403, code);
+    assert.equal(await termRow(korean), undefined);
+  }
 });
 
-test("suggestions: accepting with replace updates the existing term", async () => {
-  const user = await createUser("user");
-  const editor = await createUser("editor");
-  const korean = itestTerm();
-  const termId = await insertTerm(korean, "Old");
-  await suggest(user.id, { korean, english: "Suggested" });
-  const { id } = await suggestionFor(korean);
+test("anonymous is 401; org_user cannot create, edit, or delete", async () => {
+  const org = await orgId("org01");
+  const u = await createUser("org_user", org);
+  assert.equal((await api(u.id, "POST", "/api/glossary", newBody(org, itestTerm()))).status, 403);
 
-  const key = `${termId}:${korean}`;
-  const res = await decide(editor.id, id, { action: "accept", decisions: { [key]: "replace" }, seenCollisions: [key] });
-  assert.deepEqual(res.body, { ok: true, result: "accepted" });
-  assert.equal((await glossaryRow(korean)).english, "Suggested");
+  const { rows } = await db.query(
+    `INSERT INTO "Glossary" (korean, english, status, "organizationId", "updatedAt") VALUES ($1, 'Old', 'approved', $2, now()) RETURNING id`,
+    [itestTerm(), org]
+  );
+  const id = rows[0].id;
+  assert.equal((await api(u.id, "PATCH", `/api/glossary/${id}`, { english: "X" })).status, 403);
+  assert.equal((await api(u.id, "DELETE", `/api/glossary/${id}`)).status, 403);
+  assert.equal((await fetch(`${BASE_URL}/api/glossary`)).status, 401);
 });
 
-test("suggestions: reject leaves Glossary untouched", async () => {
-  const user = await createUser("user");
-  const editor = await createUser("editor");
+test("org_reviewer editing an approved term snapshots it; reviewer reject restores it", async () => {
+  const org = await orgId("org01");
+  const reviewer = await createUser("reviewer");
+  const orgRev = await createUser("org_reviewer", org);
   const korean = itestTerm();
-  await suggest(user.id, { korean, english: "Suggested" });
-  const { id } = await suggestionFor(korean);
+  const created = await api(reviewer.id, "POST", "/api/glossary", newBody(org, korean, { english: "Original" }));
+  assert.equal(created.status, 201);
+  assert.equal(created.body.term.status, "approved");
+  const id = created.body.term.id;
 
-  const res = await decide(editor.id, id, { action: "reject" });
-  assert.deepEqual(res.body, { ok: true, result: "rejected" });
-  assert.equal(await glossaryRow(korean), undefined);
-  assert.equal((await suggestionFor(korean)).status, "rejected");
+  const edit = await api(orgRev.id, "PATCH", `/api/glossary/${id}`, { english: "Changed", essential: true });
+  assert.equal(edit.status, 200, JSON.stringify(edit.body));
+  let row = await termRow(korean);
+  assert.equal(row.status, "pending");
+  assert.equal(row.essential, false);
+  assert.equal(row.english, "Changed");
+  assert.equal(row.approvedSnapshot.english, "Original");
+
+  assert.equal((await api(orgRev.id, "POST", `/api/glossary/${id}/review`, { action: "reject" })).status, 403);
+  const rev = await api(reviewer.id, "POST", `/api/glossary/${id}/review`, { action: "reject" });
+  assert.equal(rev.status, 200, JSON.stringify(rev.body));
+  row = await termRow(korean);
+  assert.equal(row.english, "Original");
+  assert.equal(row.status, "approved");
+  const { rows } = await db.query(`SELECT "approvedSnapshot" IS NULL AS sql_null FROM "Glossary" WHERE id = $1`, [id]);
+  assert.equal(rows[0].sql_null, true);
 });
 
-test("suggestions: a blank 분류 in a user's upload never resets the existing type on replace", async () => {
-  const user = await createUser("user");
-  const editor = await createUser("editor");
-  const korean = itestTerm();
-  const termId = await insertTerm(korean, "Old");
-  await db.query(`UPDATE "Glossary" SET type = 'Organization' WHERE id = $1`, [termId]);
-  await upload("apply", user.id, await xlsx([[korean, "Suggested"]]));
-  const { id } = await suggestionFor(korean);
-
-  const key = `${termId}:${korean}`;
-  const res = await decide(editor.id, id, { action: "accept", decisions: { [key]: "replace" }, seenCollisions: [key] });
-  assert.deepEqual(res.body, { ok: true, result: "accepted" });
-  const after = await glossaryRow(korean);
-  assert.equal(after.english, "Suggested");
-  assert.equal(after.type, "Organization");
+test("org_reviewer cannot edit an essential org term", async () => {
+  const org = await orgId("org01");
+  const reviewer = await createUser("reviewer");
+  const orgRev = await createUser("org_reviewer", org);
+  const created = await api(reviewer.id, "POST", "/api/glossary", newBody(org, itestTerm(), { essential: true }));
+  assert.equal(created.body.term.essential, true);
+  assert.equal((await api(orgRev.id, "PATCH", `/api/glossary/${created.body.term.id}`, { english: "X" })).status, 403);
+  assert.equal((await api(orgRev.id, "DELETE", `/api/glossary/${created.body.term.id}`)).status, 403);
 });
 
-test("suggestions: accepting after a collision appeared that the reviewer never saw is a 409 and changes nothing", async () => {
-  const user = await createUser("user");
-  const editor = await createUser("editor");
+test("common book forces essential=true on create and PATCH; delete removes the row", async () => {
+  const reviewer = await createUser("reviewer");
   const korean = itestTerm();
-  await suggest(user.id, { korean, english: "Suggested" });
-  const { id } = await suggestionFor(korean);
-  await insertTerm(korean, "Approved meanwhile");
+  const created = await api(reviewer.id, "POST", "/api/glossary", newBody(await orgId("common"), korean, { essential: false }));
+  assert.equal(created.status, 201);
+  assert.equal(created.body.term.essential, true);
+  const id = created.body.term.id;
+  assert.equal((await api(reviewer.id, "PATCH", `/api/glossary/${id}`, { essential: false })).status, 200);
+  assert.equal((await termRow(korean)).essential, true);
+  assert.equal((await api(reviewer.id, "DELETE", `/api/glossary/${id}`)).status, 200);
+  assert.equal(await termRow(korean), undefined);
+  assert.equal((await api(reviewer.id, "DELETE", `/api/glossary/${id}`)).status, 404);
+});
 
-  const res = await decide(editor.id, id, { action: "accept", seenCollisions: [] });
+test("reference book is read-only, even for reviewer", async () => {
+  const reviewer = await createUser("reviewer");
+  assert.equal((await api(reviewer.id, "POST", "/api/glossary", newBody(await orgId("reference"), itestTerm()))).status, 403);
+});
+
+test("reviewer approve of non-pending is 409 not_pending; pending approve works", async () => {
+  const org = await orgId("org01");
+  const reviewer = await createUser("reviewer");
+  const orgRev = await createUser("org_reviewer", org);
+  const approved = await api(reviewer.id, "POST", "/api/glossary", newBody(org, itestTerm()));
+  const res = await api(reviewer.id, "POST", `/api/glossary/${approved.body.term.id}/review`, { action: "approve" });
   assert.equal(res.status, 409);
-  assert.equal(res.body.error, "collisions_changed");
-  assert.equal((await suggestionFor(korean)).status, "pending");
-  assert.equal((await glossaryRow(korean)).english, "Approved meanwhile");
+  assert.equal(res.body.error, "not_pending");
+
+  const pendingKo = itestTerm();
+  const pending = await api(orgRev.id, "POST", "/api/glossary", newBody(org, pendingKo));
+  assert.equal((await api(reviewer.id, "POST", `/api/glossary/${pending.body.term.id}/review`, { action: "approve" })).status, 200);
+  assert.equal((await termRow(pendingKo)).status, "approved");
+});
+
+test("Internal without description is 400 missing_description; unknown type is 400; PATCH validates merged result", async () => {
+  const org = await orgId("org01");
+  const reviewer = await createUser("reviewer");
+  const korean = itestTerm();
+  const res = await api(reviewer.id, "POST", "/api/glossary", newBody(org, korean, { type: "Internal" }));
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error, "missing_description");
+  assert.equal((await api(reviewer.id, "POST", "/api/glossary", newBody(org, korean, { type: "Nope" }))).body.error, "unknown_type");
+
+  const ok = await api(reviewer.id, "POST", "/api/glossary", newBody(org, korean, { type: "Internal", description: "설명" }));
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  const bad = await api(reviewer.id, "PATCH", `/api/glossary/${ok.body.term.id}`, { description: null });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.error, "missing_description");
+});
+
+test("same korean in two different org books is allowed; twice in one book is 409", async () => {
+  const reviewer = await createUser("reviewer");
+  const korean = itestTerm();
+  assert.equal((await api(reviewer.id, "POST", "/api/glossary", newBody(await orgId("org01"), korean))).status, 201);
+  assert.equal((await api(reviewer.id, "POST", "/api/glossary", newBody(await orgId("org02"), korean))).status, 201);
+  assert.equal((await api(reviewer.id, "POST", "/api/glossary", newBody(await orgId("org01"), korean))).status, 409);
+});
+
+test("org_user list hides status and approvedSnapshot; other org's book is 403; default is common+reference+own", async () => {
+  const org1 = await orgId("org01");
+  const org2 = await orgId("org02");
+  const reviewer = await createUser("reviewer");
+  const u = await createUser("org_user", org1);
+  const own = itestTerm();
+  const other = itestTerm();
+  await api(reviewer.id, "POST", "/api/glossary", newBody(org1, own));
+  await api(reviewer.id, "POST", "/api/glossary", newBody(org2, other));
+
+  const res = await api(u.id, "GET", `/api/glossary?organizationId=${org1}&q=${encodeURIComponent(own)}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.terms.length, 1);
+  assert.equal("status" in res.body.terms[0], false);
+  assert.equal("approvedSnapshot" in res.body.terms[0], false);
+  assert.equal(res.body.terms[0].organization.id, org1);
+
+  assert.equal((await api(u.id, "GET", `/api/glossary?organizationId=${org2}`)).status, 403);
+  const all = await api(u.id, "GET", "/api/glossary");
+  const koreans = all.body.terms.map((t: { korean: string }) => t.korean);
+  assert.ok(koreans.includes(own));
+  assert.ok(!koreans.includes(other));
+
+  const rev = await api(reviewer.id, "GET", "/api/glossary?q=__itest_term_&status=approved");
+  assert.ok(rev.body.terms.some((t: { korean: string; status: string }) => t.korean === other && t.status === "approved"));
+});
+
+test("types: org_user can list; only reviewer can add; duplicate value is 409; organizations listed", async () => {
+  const u = await createUser("org_user", await orgId("org01"));
+  const reviewer = await createUser("reviewer");
+  const list = await api(u.id, "GET", "/api/glossary/types");
+  assert.equal(list.status, 200);
+  assert.ok(list.body.types.length >= 9);
+
+  const value = `__itest_type_${randomUUID().slice(0, 8)}`;
+  assert.equal((await api(u.id, "POST", "/api/glossary/types", { value, label: value })).status, 403);
+  try {
+    assert.equal((await api(reviewer.id, "POST", "/api/glossary/types", { value, label: value })).status, 201);
+    assert.equal((await api(reviewer.id, "POST", "/api/glossary/types", { value, label: `${value}-2` })).status, 409);
+    assert.equal((await api(reviewer.id, "POST", "/api/glossary/types", { value: `${value}x`, label: value })).status, 409);
+  } finally {
+    await db.query(`DELETE FROM "GlossaryType" WHERE value LIKE '\\_\\_itest\\_type\\_%'`);
+  }
+
+  const orgs = await api(u.id, "GET", "/api/organizations");
+  assert.equal(orgs.status, 200);
+  assert.equal(orgs.body.organizations[0].code, "common");
 });

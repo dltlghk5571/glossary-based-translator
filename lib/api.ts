@@ -1,4 +1,4 @@
-import type { AnalyzeResult, GlossaryTerm, OrgQuota, QuotaInfo, TopUpRequest, TranslateResult, TranslationHistoryEntry, UploadPreviewResponse } from "./types";
+import type { AnalyzeResult, GlossaryTerm, GlossaryTypeOption, OrganizationInfo, OrgQuota, QuotaInfo, TopUpRequest, TranslateResult, TranslationHistoryEntry, UploadPreviewResponse } from "./types";
 import type { Decision } from "./glossary-import";
 
 export class QuotaExceededClientError extends Error {
@@ -67,22 +67,52 @@ export function suggestTerm(term: Partial<GlossaryTerm>) {
   });
 }
 
-export function listGlossary(params: { status?: string; q?: string }) {
+export function listGlossary(params: { organizationId?: number; status?: string; q?: string }) {
   const query = new URLSearchParams();
+  if (params.organizationId !== undefined) query.set("organizationId", String(params.organizationId));
   if (params.status) query.set("status", params.status);
   if (params.q) query.set("q", params.q);
   return request<{ ok: true; terms: GlossaryTerm[] }>(`/api/glossary?${query.toString()}`);
 }
 
-export function updateGlossaryTerm(id: number, fields: Partial<GlossaryTerm>) {
-  return request<{ ok: true; term: GlossaryTerm }>(`/api/glossary/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(fields),
-  });
+export function createGlossaryTerm(body: {
+  organizationId: number;
+  korean: string;
+  english: string;
+  type: string;
+  aliases?: string;
+  usageNote?: string;
+  description?: string | null;
+  essential?: boolean;
+}) {
+  return request<{ ok: true; term: GlossaryTerm }>("/api/glossary", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function updateGlossaryTerm(
+  id: number,
+  patch: Partial<Pick<GlossaryTerm, "english" | "type" | "aliases" | "usageNote" | "description" | "essential">>,
+) {
+  return request<{ ok: true; term: GlossaryTerm }>(`/api/glossary/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
 }
 
 export function deleteGlossaryTerm(id: number) {
   return request<{ ok: true }>(`/api/glossary/${id}`, { method: "DELETE" });
+}
+
+export function reviewGlossaryTerm(id: number, action: "approve" | "reject") {
+  return request<{ ok: true; term: GlossaryTerm }>(`/api/glossary/${id}/review`, { method: "POST", body: JSON.stringify({ action }) });
+}
+
+export function listGlossaryTypes() {
+  return request<{ ok: true; types: GlossaryTypeOption[] }>("/api/glossary/types");
+}
+
+export function addGlossaryType(value: string, label: string) {
+  return request<{ ok: true; type: GlossaryTypeOption }>("/api/glossary/types", { method: "POST", body: JSON.stringify({ value, label }) });
+}
+
+export function listOrganizations() {
+  return request<{ ok: true; organizations: OrganizationInfo[] }>("/api/organizations");
 }
 
 export function getQuota() {
