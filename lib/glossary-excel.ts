@@ -21,7 +21,7 @@ const GUIDE_SHEET = "작성 방법";
 const COLUMNS = [
   { header: "한국어 용어", key: "korean", marker: "필수", width: 20 },
   { header: "영어 번역", key: "english", marker: "필수", width: 32 },
-  { header: "분류", key: "type", marker: "선택", width: 12 },
+  { header: "분류", key: "type", marker: "필수", width: 12 },
   { header: "다른 표기", key: "aliases", marker: "선택", width: 20 },
   { header: "사용 메모", key: "usageNote", marker: "선택", width: 32 },
   { header: "설명", key: "description", marker: "선택", width: 32 },
@@ -33,7 +33,7 @@ const GUIDE_LINES = [
   "분류는 목록에서 고르세요. 목록에 없는 분류는 '내부·기타'로 바뀌며, 이때 설명을 꼭 적어야 합니다.",
   "분류는 비워 둘 수 없습니다.",
   "다른 표기는 같은 뜻의 다른 한국어 표현이며 쉼표(,)로 여러 개 적을 수 있습니다.",
-  "이미 등록된 용어와 겹치는 행은 검수자가 확인한 뒤에만 반영됩니다.",
+  "이미 등록된 용어와 겹치는 행은 미리보기에서 '바꾸기'를 고른 경우에만 반영됩니다.",
 ];
 
 export async function buildTemplate(typeLabels: string[], examples: Omit<UploadRow, "rowNumber">[]): Promise<Buffer> {

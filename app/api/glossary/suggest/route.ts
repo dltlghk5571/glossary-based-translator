@@ -19,7 +19,7 @@ export async function POST(request: NextRequest) {
   }
   const organizationId = user.organizationId;
 
-  const body = await request.json().catch(() => ({}));
+  const body = (await request.json().catch(() => ({}))) ?? {};
   const korean = String(body.korean ?? "").trim();
   const english = String(body.english ?? "").trim();
   if (!korean || !english) return NextResponse.json({ ok: false, error: "missing_fields" }, { status: 400 });

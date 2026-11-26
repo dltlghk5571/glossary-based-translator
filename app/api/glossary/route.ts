@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSessionUserFromRequest } from "@/lib/auth";
 import { canCreateIn, isReviewer, type BookKind } from "@/lib/permissions";
 import { newTermStatus, validateTermInput } from "@/lib/glossary-rules";
-import { buildPatch,isUniqueViolation, loadTypeValues, toClientTerm } from "@/lib/glossary-server";
+import { buildPatch, dbData, isUniqueViolation, loadTypeValues, toClientTerm } from "@/lib/glossary-server";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs"; // Prisma's pg driver adapter needs Node, not edge
@@ -78,24 +78,25 @@ export async function POST(request: NextRequest) {
 
   const essential = book.kind === "common" ? true : isReviewer(user) && body.essential === true;
 
+  const data = {
+    english: patch.english,
+    type: patch.type,
+    aliases: patch.aliases ?? "",
+    usageNote: patch.usageNote ?? "",
+    description: patch.description ?? null,
+    status: newTermStatus(user.role),
+    essential,
+    source: "user",
+  };
   try {
-    const term = await prisma.glossary.create({
-      data: {
-        organizationId: book.id,
-        korean,
-        english: patch.english,
-        type: patch.type,
-        aliases: patch.aliases ?? "",
-        usageNote: patch.usageNote ?? "",
-        description: patch.description ?? null,
-        status: newTermStatus(user.role),
-        essential,
-        source: "user",
-      },
-    });
+    const term = await prisma.glossary.create({ data: { organizationId: book.id, korean, ...data } });
     return NextResponse.json({ ok: true, term: toClientTerm(term, user) }, { status: 201 });
   } catch (err) {
-    if (isUniqueViolation(err)) return fail("duplicate_korean", 409);
-    throw err;
+    if (!isUniqueViolation(err)) throw err;
+    // A hidden rejected term is revived instead of blocking the korean forever.
+    const existing = await prisma.glossary.findUnique({ where: { organizationId_korean: { organizationId: book.id, korean } } });
+    if (existing?.status !== "rejected") return fail("duplicate_korean", 409);
+    const term = await prisma.glossary.update({ where: { id: existing.id }, data: dbData({ ...data, approvedSnapshot: null }) });
+    return NextResponse.json({ ok: true, term: toClientTerm(term, user) }, { status: 201 });
   }
 }

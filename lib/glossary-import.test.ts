@@ -47,17 +47,17 @@ test("splitAliases splits on comma or pipe and drops blanks", () => {
 });
 
 test("same korean as an existing term is one same_term collision", () => {
-  const collisions = findCollisions(row(3, "총학생회", "X", { aliases: "총학" }), [term(1, "총학생회", "총학")]);
+  const collisions = findCollisions(nrow(row(3, "총학생회", "X", { aliases: "총학" })), [term(1, "총학생회", "총학")]);
   assert.deepEqual(collisions, [{ termId: 1, termKorean: "총학생회", surface: "총학생회", kind: "same_term", canReplace: true }]);
 });
 
 test("a file alias equal to another term's korean cannot be taken over", () => {
-  const collisions = findCollisions(row(3, "총학생회", "X", { aliases: "학생회" }), [term(2, "학생회")]);
+  const collisions = findCollisions(nrow(row(3, "총학생회", "X", { aliases: "학생회" })), [term(2, "학생회")]);
   assert.deepEqual(collisions, [{ termId: 2, termKorean: "학생회", surface: "학생회", kind: "surface", canReplace: false }]);
 });
 
 test("a file korean equal to another term's alias can take that alias over", () => {
-  const collisions = findCollisions(row(3, "중운위", "X"), [term(3, "중앙운영위원회", "중운위")]);
+  const collisions = findCollisions(nrow(row(3, "중운위", "X")), [term(3, "중앙운영위원회", "중운위")]);
   assert.deepEqual(collisions, [{ termId: 3, termKorean: "중앙운영위원회", surface: "중운위", kind: "surface", canReplace: true }]);
 });
 
@@ -123,7 +123,6 @@ test("non-reviewer cannot replace an essential term", () => {
 test("planApply carries the given status and description", () => {
   const plan = planApply(nrow(row(3, "가", "A", { description: "d" })), [], {}, "excel", "pending");
   assert.equal(plan.kind, "create");
-  if (plan.kind === "skip") return;
   assert.equal(plan.data.status, "pending");
   assert.equal(plan.data.description, "d");
 });
@@ -155,7 +154,6 @@ test("planApply: replace on a non-replaceable alias collision keeps it and drops
   const c: Collision = { termId: 2, termKorean: "학생회", surface: "학생회", kind: "surface", canReplace: false };
   const plan = planApply(nrow({ ...row(3, "총학생회", "X", { aliases: "학생회, 총학" }), type: "General" }), [c], { [collisionKey(c)]: "replace" }, "excel", "approved");
   assert.equal(plan.kind, "create");
-  if (plan.kind === "skip") return;
   assert.equal(plan.data.aliases, "총학");
   assert.deepEqual(plan.aliasRemovals, []);
 });
@@ -165,7 +163,6 @@ test("planApply: own-korean collision moves the alias on replace and skips on ke
   const r = nrow({ ...row(3, "중운위", "X"), type: "General" });
   const plan = planApply(r, [c], { [collisionKey(c)]: "replace" }, "excel", "approved");
   assert.equal(plan.kind, "create");
-  if (plan.kind === "skip") return;
   assert.deepEqual(plan.aliasRemovals, [{ termId: 3, surface: "중운위" }]);
   assert.deepEqual(planApply(r, [c], {}, "excel", "approved"), { kind: "skip" });
 });

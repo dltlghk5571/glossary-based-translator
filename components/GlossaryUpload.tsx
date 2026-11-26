@@ -60,11 +60,7 @@ export default function GlossaryUpload({
         decisions: preview.canApply ? decisions : {},
         descriptions,
       });
-      setResult(
-        res.mode === "applied"
-          ? `추가 ${res.counts.added}개, 변경 ${res.counts.replaced}개, 기존 유지 ${res.counts.kept}개, 제외 ${res.counts.excluded}개`
-          : `${res.counts.suggested}개를 검수자에게 보냈습니다 (제외 ${res.counts.excluded}개).`
-      );
+      setResult(`추가 ${res.counts.added}개, 변경 ${res.counts.replaced}개, 기존 유지 ${res.counts.kept}개, 제외 ${res.counts.excluded}개`);
       setPreview(null);
       setFile(null);
       onApplied();

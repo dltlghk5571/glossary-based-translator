@@ -629,6 +629,24 @@ test("suggest: existing approved term in own book is left unchanged", async () =
   assert.equal(row.status, "approved");
 });
 
+test("POST /api/glossary revives a hidden rejected term as pending with the new english", async () => {
+  const org = await orgId("org01");
+  const reviewer = await createUser("reviewer");
+  const orgRev = await createUser("org_reviewer", org);
+  const korean = itestTerm();
+  const created = await api(orgRev.id, "POST", "/api/glossary", newBody(org, korean, { english: "Old" }));
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const rej = await api(reviewer.id, "POST", `/api/glossary/${created.body.term.id}/review`, { action: "reject" });
+  assert.equal(rej.status, 200, JSON.stringify(rej.body));
+  assert.equal((await termRow(korean)).status, "rejected");
+  const again = await api(orgRev.id, "POST", "/api/glossary", newBody(org, korean, { english: "New" }));
+  assert.equal(again.status, 201, JSON.stringify(again.body));
+  const row = await termRow(korean);
+  assert.equal(row.status, "pending");
+  assert.equal(row.english, "New");
+  assert.equal((await api(orgRev.id, "POST", "/api/glossary", newBody(org, korean, { english: "Dup" }))).status, 409);
+});
+
 test("suggest: rejected term comes back as pending with the new english", async () => {
   const org = await orgId("org01");
   const user = await createUser("org_user", org);

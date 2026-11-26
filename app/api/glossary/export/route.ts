@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 export const runtime = "nodejs"; // Prisma's pg driver adapter needs Node, not edge
 export const dynamic = "force-dynamic"; // session-cookie-dependent response -- never let Vercel/Next cache this across users
 
-const BASE_COLUMNS = ["korean", "english", "type", "aliases", "usageNote", "status", "source", "lastContext", "description", "category"] as const;
+const BASE_COLUMNS = ["korean", "english", "type", "aliases", "usageNote", "status", "essential", "source", "lastContext", "description", "category"] as const;
 
 function csvEscape(value: unknown): string {
   const s = value == null ? "" : String(value);
@@ -18,7 +18,7 @@ export async function POST(request: NextRequest) {
   if (!user) return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
 
   const reviewer = isReviewer(user);
-  const columns = ["organization", ...BASE_COLUMNS.filter((c) => reviewer || c !== "status")];
+  const columns = ["organization", ...BASE_COLUMNS.filter((c) => reviewer || (c !== "status" && c !== "essential"))];
   const terms = await prisma.glossary.findMany({
     where: reviewer
       ? {}

@@ -65,7 +65,7 @@ export type GlossaryTerm = {
 export type GlossaryTypeOption = { value: string; label: string };
 export type OrganizationInfo = { id: number; code: string; name: string; kind: "common" | "reference" | "org" };
 
-export type GlossaryStatus = "approved" | "pending_reference" | "deprecated";
+export type GlossaryStatus = "approved" | "pending" | "rejected";
 
 export type QuotaInfo = {
   limit: number;

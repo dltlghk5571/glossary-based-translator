@@ -175,10 +175,7 @@ export function applyGlossaryUpload(
   file: File,
   opts: { organizationId?: number; decisions: Record<string, Decision>; descriptions: Record<string, string> },
 ) {
-  return request<
-    | { ok: true; mode: "applied"; counts: { added: number; replaced: number; kept: number; excluded: number } }
-    | { ok: true; mode: "suggested"; counts: { suggested: number; excluded: number } }
-  >("/api/glossary/import/apply", { method: "POST", body: uploadForm(file, opts) });
+  return request<{ ok: true; mode: "applied"; counts: { added: number; replaced: number; kept: number; excluded: number } }>("/api/glossary/import/apply", { method: "POST", body: uploadForm(file, opts) });
 }
 
 export type FeedbackEntry = { id: number; message: string; createdAt: string; username: string };

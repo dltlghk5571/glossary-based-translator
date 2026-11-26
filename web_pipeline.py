@@ -71,7 +71,8 @@ def _protect_glossary_terms(text, glossary):
 
 def analyze_text(text, user_id=None):
     """Step 1: extract candidate terms, match against the glossary, surface
-    missing ones for the user to fill in and approve (POST /api/glossary/approve)."""
+    missing ones for the user to fill in (saved as org pending terms via
+    POST /api/glossary/suggest)."""
     if user_id is not None:
         quota = db_users.get_quota(user_id)
         if quota["suspended"]:

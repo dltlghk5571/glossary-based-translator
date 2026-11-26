@@ -118,15 +118,13 @@ python -c "from translation_graph import save_graph_png; save_graph_png()"
 - `ko_term` — the Korean term
 - `en_term` — the approved English translation
 - `type` — Organization / Regulation / Role-Position / Election / Finance /
-  Meeting-Procedure / Academic / General
+  Meeting-Procedure / Academic / General (the web app's types live in the `GlossaryType`
+  table: 9, including Internal)
 - `aliases` — comma-separated alternate Korean surface forms (e.g. abbreviations)
 - `usage_note` — auto-generated guidance on how to use the translation
-- `status` — only `approved` rows are ever force-matched/required during translation and
-  evaluation (`glossary_manager.match_terms`). `deprecated` marks a row that should no longer be
-  used (e.g. a legacy import that was fragment-misaligned and forces a wrong translation) without
-  deleting its history. `pending_reference` marks a translation inferred from repeated
-  correspondence in human-translated reference captions, not yet officially approved — it's
-  tracked for review but not forced into output.
+- `status` — in the web app, `approved` and `pending` rows are force-matched (by book priority);
+  `rejected` rows are never applied. (The CSV pipeline's `glossary_manager.match_terms` still
+  only force-matches `approved` rows.)
 - `source` — `imported` (from legacy migration), `user` (typed in during a translation run), or
   `reference_inferred` (inferred from `eval_data` reference captions, see below).
 - `last_context` — the sentence the term was first seen in, for reference
@@ -333,11 +331,17 @@ pipeline differs from `vercel dev`'s local emulation.
    is always rebuilt from the current schema on each deploy. Local dev command: `vercel dev`.
    Deploy: `vercel --prod` or push to the connected branch.
 4. Deployment order (every step in order; the guard in step 3 stops the migration otherwise):
+
+   **1~4단계는 이 브랜치를 체크아웃한 상태에서 운영 `DATABASE_URL_UNPOOLED`를 대상으로, 코드를 머지·배포하기 *전에* 실행한다.** `migrate deploy`가 성공한 뒤에만 머지하거나 프로모트한다.
+   - 이유: 새 코드가 옛 스키마에서 돌면 `getSessionUser`가 `organizationId`를 select하므로 로그인 후 모든 페이지가 500이 되고 analyze/translate도 깨진다. 반대로 옛 코드가 새 스키마에서 도는 것은 계속 동작한다.
+   - 마이그레이션 전에 DB 스냅샷(또는 브랜치)을 만들어 두기를 권장한다.
+
    1. 운영 DB에서 `npx prisma migrate status`로 `20261106175437_add_glossary_suggestion`까지 적용돼 있는지 확인한다.
-   2. 제안함의 pending 제안을 모두 처리한다(남아 있으면 마이그레이션이 멈춘다).
+   2. 제안함의 pending 제안을 모두 처리한다(남아 있으면 마이그레이션이 멈춘다). 가드가 발동하면 마이그레이션이 실패로 기록되므로, 처리 후 `npx prisma migrate resolve --rolled-back 20261127000000_org_glossary`를 실행하고 3단계를 다시 한다.
+      또한 `SELECT status, count(*) FROM "Glossary" GROUP BY status`로 현재 상태 분포를 확인한다. 마이그레이션 후 approved/pending 이외의 모든 값은 읽기 전용 reference 단어장의 `rejected`가 된다(기존 `deprecated`, `pending_reference` 행 포함). 이 용어들은 모든 기구에서 누락 용어 안내를 억제한다. 바꾸려면 공통 단어장이나 기구 단어장에 추가한다.
    3. `npx prisma migrate deploy`
    4. `npx tsx scripts/create-org-accounts.ts > org-accounts.csv` — 비밀번호는 이 출력에만 나오므로 반드시 파일로 받고, 커밋하지 말고 안전하게 전달한 뒤 지운다. 중간에 실패해 다시 실행하면 이미 만든 계정은 비밀번호가 다시 나오지 않으니 관리자 화면에서 재설정한다.
-   5. 관리자 화면에서 기존 계정(마이그레이션 후 org_user, 기구 없음)에 권한과 기구를 지정한다.
+   5. 코드를 머지·배포한 뒤, 관리자 화면에서 기존 계정(마이그레이션 후 org_user, 기구 없음)에 권한과 기구를 지정한다.
 
    On a fresh database run `npx prisma migrate deploy` and then `npx tsx scripts/seed-admin.ts`
    to create the first admin account.
