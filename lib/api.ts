@@ -181,6 +181,16 @@ export function applyGlossaryUpload(
   >("/api/glossary/import/apply", { method: "POST", body: uploadForm(file, opts) });
 }
 
+export type FeedbackEntry = { id: number; message: string; createdAt: string; username: string };
+
+export function sendFeedback(message: string) {
+  return request<{ ok: true }>("/api/feedback", { method: "POST", body: JSON.stringify({ message }) });
+}
+
+export function listFeedback() {
+  return request<{ ok: true; feedback: FeedbackEntry[] }>("/api/feedback");
+}
+
 // API error codes -> Korean. Unknown messages (already Korean from request()) pass through.
 const ERROR_TEXT: Record<string, string> = {
   unauthorized: "로그인이 필요합니다.",
@@ -200,6 +210,7 @@ const ERROR_TEXT: Record<string, string> = {
   missing_header: "필수 제목(한국어 용어, 영어 번역)이 없습니다",
   too_many_rows: "한 번에 2,000행까지 올릴 수 있습니다",
   too_large: "파일은 2MB까지 올릴 수 있습니다",
+  invalid_message: "내용을 1자 이상 2,000자 이하로 입력하세요.",
   invalid_role: "알 수 없는 권한입니다.",
   last_admin: "마지막 관리자의 권한은 바꿀 수 없습니다.",
   surface_conflict: "다른 사람이 방금 용어집을 바꿨습니다. 다시 미리보기 해주세요",

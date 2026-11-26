@@ -764,3 +764,38 @@ test("admin users: PATCH role + common/reference book as organization is 400 org
     assert.equal(p.json.error, "organization_required");
   }
 });
+
+function feedbackCall(method: string, userId: number | null, body?: unknown) {
+  return fetch(`${BASE_URL}/api/feedback`, {
+    method,
+    headers: { "Content-Type": "application/json", ...(userId ? { cookie: sessionCookie(userId) } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+test("feedback: any user can post; blank or >2000 chars is 400", async () => {
+  const u = await createUser("org_user", await orgId("org01"));
+  assert.equal((await feedbackCall("POST", null, { message: "x" })).status, 401);
+  for (const message of ["", "   ", "a".repeat(2001), "  " + "a".repeat(2001) + "  ", 5]) {
+    const res = await feedbackCall("POST", u.id, { message });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error, "invalid_message");
+  }
+  assert.equal((await feedbackCall("POST", u.id, { message: "  hello  " })).status, 201);
+  assert.equal((await feedbackCall("POST", u.id, { message: "a".repeat(2000) })).status, 201);
+  const { rows } = await db.query(`SELECT message FROM "Feedback" WHERE "userId" = $1 ORDER BY id`, [u.id]);
+  assert.equal(rows[0].message, "hello");
+});
+
+test("feedback: org_user cannot list; reviewer sees username and message", async () => {
+  const u = await createUser("org_user", await orgId("org01"));
+  const r = await createUser("reviewer");
+  await feedbackCall("POST", u.id, { message: "please fix" });
+  assert.equal((await feedbackCall("GET", null)).status, 401);
+  assert.equal((await feedbackCall("GET", u.id)).status, 403);
+  const res = await feedbackCall("GET", r.id);
+  assert.equal(res.status, 200);
+  const { feedback } = await res.json();
+  const mine = feedback.find((f: { message: string }) => f.message === "please fix");
+  assert.ok(mine && mine.username.startsWith("__itest_org_user_") && mine.createdAt && mine.id);
+});
