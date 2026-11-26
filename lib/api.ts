@@ -158,20 +158,52 @@ export function listHistory() {
   return request<{ ok: true; translations: TranslationHistoryEntry[] }>("/api/history");
 }
 
-function uploadForm(file: File, decisions?: Record<string, Decision>) {
+function uploadForm(file: File, opts: { organizationId?: number; decisions?: Record<string, Decision>; descriptions?: Record<string, string> } = {}) {
   const form = new FormData();
   form.set("file", file);
-  if (decisions) form.set("decisions", JSON.stringify(decisions));
+  if (opts.organizationId !== undefined) form.set("organizationId", String(opts.organizationId));
+  if (opts.decisions) form.set("decisions", JSON.stringify(opts.decisions));
+  if (opts.descriptions) form.set("descriptions", JSON.stringify(opts.descriptions));
   return form;
 }
 
-export function previewGlossaryUpload(file: File) {
-  return request<UploadPreviewResponse>("/api/glossary/import/preview", { method: "POST", body: uploadForm(file) });
+export function previewGlossaryUpload(file: File, organizationId?: number) {
+  return request<UploadPreviewResponse>("/api/glossary/import/preview", { method: "POST", body: uploadForm(file, { organizationId }) });
 }
 
-export function applyGlossaryUpload(file: File, decisions: Record<string, Decision>) {
+export function applyGlossaryUpload(
+  file: File,
+  opts: { organizationId?: number; decisions: Record<string, Decision>; descriptions: Record<string, string> },
+) {
   return request<
     | { ok: true; mode: "applied"; counts: { added: number; replaced: number; kept: number; excluded: number } }
     | { ok: true; mode: "suggested"; counts: { suggested: number; excluded: number } }
-  >("/api/glossary/import/apply", { method: "POST", body: uploadForm(file, decisions) });
+  >("/api/glossary/import/apply", { method: "POST", body: uploadForm(file, opts) });
+}
+
+// API error codes -> Korean. Unknown messages (already Korean from request()) pass through.
+const ERROR_TEXT: Record<string, string> = {
+  unauthorized: "로그인이 필요합니다.",
+  forbidden: "권한이 없습니다.",
+  missing_fields: "한국어와 영어를 모두 입력하세요.",
+  unknown_type: "알 수 없는 분류입니다.",
+  missing_description: "Internal 분류는 설명이 필요합니다.",
+  duplicate_korean: "이 단어장에 같은 한국어 용어가 이미 있습니다.",
+  duplicate_type: "이미 있는 분류 값입니다.",
+  empty_patch: "바뀐 내용이 없습니다.",
+  not_pending: "이미 처리된 용어입니다.",
+  no_organization: "소속 기구가 없는 계정입니다.",
+  organization_required: "올릴 단어장(공통 또는 기구)을 먼저 선택하세요.",
+  organization_not_found: "단어장을 찾을 수 없습니다.",
+  unreadable: "엑셀 파일을 읽을 수 없습니다",
+  no_sheet: "'용어집' 시트가 없습니다",
+  missing_header: "필수 제목(한국어 용어, 영어 번역)이 없습니다",
+  too_many_rows: "한 번에 2,000행까지 올릴 수 있습니다",
+  too_large: "파일은 2MB까지 올릴 수 있습니다",
+  surface_conflict: "다른 사람이 방금 용어집을 바꿨습니다. 다시 미리보기 해주세요",
+};
+
+export function errorText(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  return ERROR_TEXT[msg] ?? (/^[a-z_]+$/.test(msg) ? "요청이 실패했습니다. 잠시 후 다시 시도해주세요." : msg);
 }

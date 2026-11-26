@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
   const terms = await prisma.glossary.findMany({
     where: {
       ...orgFilter,
-      status,
+      status: reviewer ? status : { not: "rejected" }, // rejected terms are not used in translation
       ...(q
         ? {
             OR: [

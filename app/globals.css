@@ -282,15 +282,23 @@ table.table tr:last-child td {
   color: var(--success);
   border-color: #bbf0cf;
 }
+.badge-pending,
 .badge-pending_reference {
   background: var(--warning-bg);
   color: var(--warning);
   border-color: #fde8c0;
 }
+.badge-rejected,
 .badge-deprecated {
   background: var(--danger-bg);
   color: var(--danger);
   border-color: #f3c6c6;
+}
+
+.badge-essential {
+  background: #eff4ff;
+  color: var(--primary);
+  border-color: #cfe0ff;
 }
 
 /* Text states */

@@ -179,7 +179,7 @@ export default function TranslatePage() {
         <section className="card" style={{ marginTop: 16 }}>
           <h2 style={{ marginTop: 0, fontSize: 15 }}>Missing Glossary Terms ({analyzeResult.missing_terms.length})</h2>
           <p className="hint">번역 전에 아래 용어의 공식 영문 번역을 확인/입력하고 저장하면 이어서 번역이 진행됩니다.</p>
-          <p className="hint">'단어장에 등록'한 용어는 우리 기구 단어장에 승인 대기로 저장되고 이번 번역에 바로 쓰입니다. 'AI 임의 번역'은 저장하지 않습니다.</p>
+          <p className="hint">&lsquo;단어장에 등록&rsquo;한 용어는 우리 기구 단어장에 승인 대기로 저장되고 이번 번역에 바로 쓰입니다. &lsquo;AI 임의 번역&rsquo;은 저장하지 않습니다.</p>
           <div className="table-wrap">
             <table className="table">
               <thead>

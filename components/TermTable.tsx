@@ -1,160 +1,202 @@
 "use client";
 
 import { useState } from "react";
-import { deleteGlossaryTerm, updateGlossaryTerm } from "@/lib/api";
-import type { GlossaryTerm } from "@/lib/types";
-import { GLOSSARY_TYPES } from "@/lib/glossary-import";
+import { deleteGlossaryTerm, errorText, reviewGlossaryTerm, updateGlossaryTerm } from "@/lib/api";
+import { canSetEssential, canWriteTerm, isReviewer, type Actor, type BookKind } from "@/lib/permissions";
+import type { GlossaryTerm, GlossaryTypeOption } from "@/lib/types";
+import { typeLabel } from "@/components/CollisionChoices";
 
-const TYPES = GLOSSARY_TYPES.map((t) => t.value);
+const STATUS_LABEL: Record<string, string> = { pending: "검수 대기", approved: "승인", rejected: "반려" };
+
+type Draft = { english: string; type: string; aliases: string; usageNote: string; description: string; essential: boolean };
 
 export default function TermTable({
   terms,
-  canEdit,
+  actor,
+  types,
+  showBook,
   onChanged,
   onDeleted,
+  onError,
 }: {
   terms: GlossaryTerm[];
-  canEdit: boolean;
+  actor: Actor;
+  types: GlossaryTypeOption[];
+  showBook: boolean;
   onChanged: (term: GlossaryTerm) => void;
   onDeleted: (id: number) => void;
+  onError: (message: string) => void;
 }) {
+  const reviewer = isReviewer(actor);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [draft, setDraft] = useState<Partial<GlossaryTerm>>({});
-  const [savingId, setSavingId] = useState<number | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  async function run(term: GlossaryTerm, fn: () => Promise<void>) {
+    setBusyId(term.id);
+    onError("");
+    try {
+      await fn();
+    } catch (err) {
+      onError(errorText(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   function startEdit(term: GlossaryTerm) {
     setEditingId(term.id);
-    setDraft({ korean: term.korean, english: term.english, type: term.type, aliases: term.aliases, usageNote: term.usageNote });
+    setDraft({
+      english: term.english,
+      type: term.type,
+      aliases: term.aliases,
+      usageNote: term.usageNote,
+      description: term.description ?? "",
+      essential: term.essential,
+    });
   }
 
-  async function save(term: GlossaryTerm) {
-    setSavingId(term.id);
-    try {
-      const { term: updated } = await updateGlossaryTerm(term.id, draft);
+  const save = (term: GlossaryTerm) =>
+    run(term, async () => {
+      if (!draft) return;
+      const { essential, ...rest } = draft;
+      const { term: updated } = await updateGlossaryTerm(term.id, {
+        ...rest,
+        description: rest.description.trim() || null,
+        ...(canSetEssential(actor) ? { essential } : {}),
+      });
       onChanged(updated);
       setEditingId(null);
-    } finally {
-      setSavingId(null);
-    }
-  }
+    });
 
-  async function setStatus(term: GlossaryTerm, status: string) {
-    setSavingId(term.id);
-    try {
-      const { term: updated } = await updateGlossaryTerm(term.id, { status });
-      onChanged(updated);
-    } finally {
-      setSavingId(null);
-    }
-  }
+  const review = (term: GlossaryTerm, action: "approve" | "reject") =>
+    run(term, async () => onChanged((await reviewGlossaryTerm(term.id, action)).term));
 
-  async function remove(term: GlossaryTerm) {
-    if (!confirm(`Delete term "${term.korean}"? This cannot be undone.`)) return;
-    setSavingId(term.id);
-    try {
+  const remove = (term: GlossaryTerm) => {
+    if (!confirm(`'${term.korean}' 용어를 삭제할까요? 되돌릴 수 없습니다.`)) return;
+    return run(term, async () => {
       await deleteGlossaryTerm(term.id);
       onDeleted(term.id);
-    } finally {
-      setSavingId(null);
-    }
-  }
+    });
+  };
 
   if (terms.length === 0) {
-    return <p className="hint">No terms found.</p>;
+    return <p className="hint">용어가 없습니다.</p>;
   }
+
+  const set = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
 
   return (
     <div className="table-wrap">
       <table className="table">
         <thead>
           <tr>
-            <th>Korean</th>
-            <th>English</th>
+            <th>국문</th>
+            <th>영문</th>
             <th>Type</th>
-            <th>Aliases</th>
-            <th>Status</th>
-            {canEdit && <th>Actions</th>}
+            <th>다른 표기</th>
+            <th>설명</th>
+            <th>필수</th>
+            {showBook && <th>단어장</th>}
+            {reviewer && <th>상태</th>}
+            <th></th>
           </tr>
         </thead>
         <tbody>
           {terms.map((term) => {
-            const isEditing = editingId === term.id;
+            const writable = canWriteTerm(actor, {
+              organizationId: term.organizationId,
+              bookKind: (term.organization?.kind ?? "org") as BookKind,
+              essential: term.essential,
+            });
+            const snapshot = reviewer ? (term.approvedSnapshot as { english?: string } | null | undefined) : null;
+            const d = editingId === term.id ? draft : null;
             return (
               <tr key={term.id}>
+                <td>{term.korean}</td>
                 <td>
-                  {isEditing ? (
-                    <input value={draft.korean ?? ""} onChange={(e) => setDraft((d) => ({ ...d, korean: e.target.value }))} />
+                  {d ? (
+                    <input value={d.english} onChange={(e) => set({ english: e.target.value })} />
                   ) : (
-                    term.korean
-                  )}
-                </td>
-                <td>
-                  {isEditing ? (
-                    <input value={draft.english ?? ""} onChange={(e) => setDraft((d) => ({ ...d, english: e.target.value }))} />
-                  ) : (
-                    term.english
+                    <>
+                      {term.english}
+                      {snapshot?.english && <div className="hint">수정 전: {snapshot.english}</div>}
+                    </>
                   )}
                 </td>
                 <td className="hint">
-                  {isEditing ? (
-                    <select value={draft.type ?? term.type} onChange={(e) => setDraft((d) => ({ ...d, type: e.target.value }))}>
-                      {TYPES.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
+                  {d ? (
+                    <select value={d.type} onChange={(e) => set({ type: e.target.value })}>
+                      {types.map((t) => (
+                        <option key={t.value} value={t.value}>
+                          {t.label}
                         </option>
                       ))}
                     </select>
                   ) : (
-                    term.type
+                    typeLabel(types, term.type)
                   )}
                 </td>
+                <td>{d ? <input value={d.aliases} onChange={(e) => set({ aliases: e.target.value })} /> : term.aliases}</td>
                 <td>
-                  {isEditing ? (
-                    <input value={draft.aliases ?? ""} onChange={(e) => setDraft((d) => ({ ...d, aliases: e.target.value }))} />
+                  {d ? (
+                    <input
+                      value={d.description}
+                      onChange={(e) => set({ description: e.target.value })}
+                      placeholder={d.type === "Internal" ? "설명 (필수)" : "설명"}
+                    />
                   ) : (
-                    term.aliases
+                    term.description
                   )}
                 </td>
                 <td>
-                  <span className={`badge badge-${term.status}`}>{term.status}</span>
+                  {d && canSetEssential(actor) ? (
+                    <input type="checkbox" checked={d.essential} onChange={(e) => set({ essential: e.target.checked })} />
+                  ) : (
+                    term.essential && <span className="badge badge-essential">필수</span>
+                  )}
                 </td>
-                {canEdit && (
+                {showBook && <td className="hint">{term.organization?.name}</td>}
+                {reviewer && (
                   <td>
-                    {isEditing ? (
-                      <div className="btn-row">
-                        <button className="btn btn-sm btn-primary" onClick={() => save(term)} disabled={savingId === term.id}>
-                          Save
-                        </button>
-                        <button className="btn btn-sm" onClick={() => setEditingId(null)}>
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="btn-row">
-                        <button className="btn btn-sm" onClick={() => startEdit(term)}>
-                          Edit
-                        </button>
-                        {term.status !== "approved" && (
-                          <button className="btn btn-sm" onClick={() => setStatus(term, "approved")} disabled={savingId === term.id}>
-                            Approve
-                          </button>
-                        )}
-                        {term.status !== "deprecated" && (
-                          <button
-                            className="btn btn-sm btn-danger"
-                            onClick={() => setStatus(term, "deprecated")}
-                            disabled={savingId === term.id}
-                          >
-                            Deprecate
-                          </button>
-                        )}
-                        <button className="btn btn-sm btn-danger" onClick={() => remove(term)} disabled={savingId === term.id}>
-                          Delete
-                        </button>
-                      </div>
-                    )}
+                    {term.status && <span className={`badge badge-${term.status}`}>{STATUS_LABEL[term.status] ?? term.status}</span>}
                   </td>
                 )}
+                <td>
+                  {d ? (
+                    <div className="btn-row">
+                      <button className="btn btn-sm btn-primary" onClick={() => save(term)} disabled={busyId === term.id}>
+                        저장
+                      </button>
+                      <button className="btn btn-sm" onClick={() => setEditingId(null)}>
+                        취소
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="btn-row">
+                      {writable && (
+                        <>
+                          <button className="btn btn-sm" onClick={() => startEdit(term)}>
+                            편집
+                          </button>
+                          <button className="btn btn-sm btn-danger" onClick={() => remove(term)} disabled={busyId === term.id}>
+                            삭제
+                          </button>
+                        </>
+                      )}
+                      {reviewer && term.status === "pending" && (
+                        <>
+                          <button className="btn btn-sm" onClick={() => review(term, "approve")} disabled={busyId === term.id}>
+                            승인
+                          </button>
+                          <button className="btn btn-sm btn-danger" onClick={() => review(term, "reject")} disabled={busyId === term.id}>
+                            반려
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </td>
               </tr>
             );
           })}

@@ -651,3 +651,21 @@ test("suggest: Internal without description is 400; missing english is 400 missi
   assert.equal((await suggest(user.id, { korean, english: "", type: "General" })).body.error, "missing_fields");
   assert.equal(await ownRow(korean, org), undefined);
 });
+
+test("rejected terms: org_user does not see them in list or export; reviewer does", async () => {
+  const org1 = await orgId("org01");
+  const reviewer = await createUser("reviewer");
+  const u = await createUser("org_user", org1);
+  const korean = itestTerm();
+  await insertTerm(korean, "Rejected", org1, { status: "rejected" });
+
+  const own = await api(u.id, "GET", `/api/glossary?organizationId=${org1}&q=${encodeURIComponent(korean)}`);
+  assert.equal(own.body.terms.length, 0);
+  const rev = await api(reviewer.id, "GET", `/api/glossary?organizationId=${org1}&q=${encodeURIComponent(korean)}`);
+  assert.equal(rev.body.terms.length, 1);
+
+  const csv = async (id: number) =>
+    (await fetch(`${BASE_URL}/api/glossary/export`, { method: "POST", headers: { Cookie: sessionCookie(id) } })).text();
+  assert.ok(!(await csv(u.id)).includes(korean));
+  assert.ok((await csv(reviewer.id)).includes(korean));
+});

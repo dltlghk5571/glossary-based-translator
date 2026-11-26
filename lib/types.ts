@@ -1,4 +1,4 @@
-import type { Collision, ExistingTerm, UploadPreview } from "./glossary-import";
+import type { ExistingTerm, UploadPreview } from "./glossary-import";
 
 export type CandidateTerm = {
   ko_term: string;

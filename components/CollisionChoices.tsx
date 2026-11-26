@@ -1,9 +1,11 @@
 "use client";
 
-import { GLOSSARY_TYPES, collisionKey, type Collision, type Decision, type ExistingTerm } from "@/lib/glossary-import";
+import { collisionKey, type Collision, type Decision, type ExistingTerm } from "@/lib/glossary-import";
 
-export function typeLabel(value: string): string {
-  return GLOSSARY_TYPES.find((t) => t.value === value)?.label ?? value;
+import type { GlossaryTypeOption } from "@/lib/types";
+
+export function typeLabel(types: GlossaryTypeOption[], value: string): string {
+  return types.find((t) => t.value === value)?.label ?? value;
 }
 
 type Incoming = { korean: string; english: string; type: string; aliases: string; usageNote: string };
@@ -15,14 +17,15 @@ const FIELDS: { key: keyof Incoming; label: string }[] = [
   { key: "usageNote", label: "사용 메모" },
 ];
 
-function show(key: keyof Incoming, v: string) {
+function show(types: GlossaryTypeOption[], key: keyof Incoming, v: string) {
   if (!v) return <span className="hint">(없음)</span>;
-  return key === "type" ? typeLabel(v) : v;
+  return key === "type" ? typeLabel(types, v) : v;
 }
 
 // One overlap: what would change, and a keep/replace choice per collision.
 // `incomingName` is "엑셀" or "제안", used in the 바꾸기 label and column header.
 export default function CollisionChoices({
+  types,
   incoming,
   collisions,
   existing,
@@ -31,6 +34,7 @@ export default function CollisionChoices({
   incomingName,
   readOnly = false,
 }: {
+  types: GlossaryTypeOption[];
   incoming: Incoming;
   collisions: Collision[];
   existing: ExistingTerm[];
@@ -67,8 +71,8 @@ export default function CollisionChoices({
                       {changed.map((f) => (
                         <tr key={f.key}>
                           <td>{f.label}</td>
-                          <td>{show(f.key, term[f.key] ?? "")}</td>
-                          <td>{show(f.key, incoming[f.key])}</td>
+                          <td>{show(types, f.key, term[f.key] ?? "")}</td>
+                          <td>{show(types, f.key, incoming[f.key])}</td>
                         </tr>
                       ))}
                     </tbody>

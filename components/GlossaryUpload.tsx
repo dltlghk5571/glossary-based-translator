@@ -1,36 +1,32 @@
 "use client";
 
 import { useState } from "react";
-import { applyGlossaryUpload, previewGlossaryUpload } from "@/lib/api";
+import { applyGlossaryUpload, errorText, previewGlossaryUpload } from "@/lib/api";
 import type { Decision, ProblemReason } from "@/lib/glossary-import";
-import type { UploadPreviewResponse } from "@/lib/types";
+import type { GlossaryTypeOption, UploadPreviewResponse } from "@/lib/types";
 import CollisionChoices, { setAll, typeLabel } from "@/components/CollisionChoices";
 
 const REASONS: Record<ProblemReason, string> = {
   missing_korean: "한국어 용어 없음",
   missing_english: "영어 번역 없음",
-  unknown_type: "알 수 없는 분류",
+  missing_type: "분류 없음",
   duplicate_in_file: "파일 안에서 중복",
 };
 
-const ERRORS: Record<string, string> = {
-  unreadable: "엑셀 파일을 읽을 수 없습니다",
-  no_sheet: "'용어집' 시트가 없습니다",
-  missing_header: "필수 제목(한국어 용어, 영어 번역)이 없습니다",
-  too_many_rows: "한 번에 2,000행까지 올릴 수 있습니다",
-  too_large: "파일은 2MB까지 올릴 수 있습니다",
-  surface_conflict: "다른 사람이 방금 용어집을 바꿨습니다. 다시 미리보기 해주세요",
-};
-
-function errorText(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  return ERRORS[msg] ?? msg;
-}
-
-export default function GlossaryUpload({ onApplied }: { onApplied: () => void }) {
+// organizationId: reviewer's chosen book (null = none chosen yet); undefined for org_reviewers (server decides).
+export default function GlossaryUpload({
+  organizationId,
+  types,
+  onApplied,
+}: {
+  organizationId: number | null | undefined;
+  types: GlossaryTypeOption[];
+  onApplied: () => void;
+}) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<UploadPreviewResponse | null>(null);
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
+  const [descriptions, setDescriptions] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
@@ -43,8 +39,9 @@ export default function GlossaryUpload({ onApplied }: { onApplied: () => void })
     setError("");
     setResult("");
     try {
-      setPreview(await previewGlossaryUpload(file));
+      setPreview(await previewGlossaryUpload(file, organizationId ?? undefined));
       setDecisions({});
+      setDescriptions({});
     } catch (err) {
       setPreview(null);
       setError(errorText(err));
@@ -58,7 +55,11 @@ export default function GlossaryUpload({ onApplied }: { onApplied: () => void })
     setBusy(true);
     setError("");
     try {
-      const res = await applyGlossaryUpload(file, preview.canApply ? decisions : {});
+      const res = await applyGlossaryUpload(file, {
+        organizationId: organizationId ?? undefined,
+        decisions: preview.canApply ? decisions : {},
+        descriptions,
+      });
       setResult(
         res.mode === "applied"
           ? `추가 ${res.counts.added}개, 변경 ${res.counts.replaced}개, 기존 유지 ${res.counts.kept}개, 제외 ${res.counts.excluded}개`
@@ -75,6 +76,9 @@ export default function GlossaryUpload({ onApplied }: { onApplied: () => void })
   }
 
   const p = preview?.preview;
+  const internalRows = p ? [...p.newRows, ...p.overlaps.map((o) => o.row)].filter((r) => r.type === "Internal" && !r.description.trim()) : [];
+  const missingDescription = internalRows.some((r) => !descriptions[r.korean]?.trim());
+  const noBook = organizationId === null;
 
   return (
     <section className="card" style={{ marginTop: 16 }}>
@@ -92,11 +96,12 @@ export default function GlossaryUpload({ onApplied }: { onApplied: () => void })
             setResult("");
           }}
         />
-        <button className="btn" onClick={handlePreview} disabled={!file || busy}>
+        <button className="btn" onClick={handlePreview} disabled={!file || busy || noBook}>
           {busy && !preview ? "읽는 중..." : "미리보기"}
         </button>
       </div>
 
+      {noBook && <p className="hint">올릴 단어장(공통 또는 기구)을 먼저 선택하세요.</p>}
       {error && <p className="error-text">{error}</p>}
       {result && <p className="hint">{result}</p>}
 
@@ -109,6 +114,26 @@ export default function GlossaryUpload({ onApplied }: { onApplied: () => void })
             )}
           </p>
 
+          {internalRows.length > 0 && (
+            <div>
+              <strong>설명이 필요한 용어 {internalRows.length}</strong>{" "}
+              <span className="hint">(Internal 분류는 설명을 꼭 적어야 합니다)</span>
+              {internalRows.map((r) => (
+                <div key={r.rowNumber} style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
+                  <span>
+                    <strong>{r.korean}</strong> <span className="hint">원래 분류: {r.originalType}</span>
+                  </span>
+                  <input
+                    value={descriptions[r.korean] ?? ""}
+                    onChange={(e) => setDescriptions((prev) => ({ ...prev, [r.korean]: e.target.value }))}
+                    placeholder="설명"
+                    style={{ flex: 1, minWidth: 200 }}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
           {p.newRows.length > 0 && (
             <details>
               <summary>새 용어 {p.newRows.length}</summary>
@@ -119,7 +144,7 @@ export default function GlossaryUpload({ onApplied }: { onApplied: () => void })
                       <tr key={r.rowNumber}>
                         <td>{r.korean}</td>
                         <td>{r.english}</td>
-                        <td>{typeLabel(r.type || "General")}</td>
+                        <td>{typeLabel(types, r.type || "General")}</td>
                         <td>{r.aliases}</td>
                       </tr>
                     ))}
@@ -151,6 +176,7 @@ export default function GlossaryUpload({ onApplied }: { onApplied: () => void })
                     <strong>{o.row.korean}</strong> → {o.row.english} <span className="hint">({o.row.rowNumber}행)</span>
                   </div>
                   <CollisionChoices
+                    types={types}
                     incoming={o.row}
                     collisions={o.collisions}
                     existing={o.existing}
@@ -181,7 +207,7 @@ export default function GlossaryUpload({ onApplied }: { onApplied: () => void })
             <button
               className="btn btn-primary"
               onClick={handleApply}
-              disabled={busy || p.newRows.length + p.overlaps.length === 0}
+              disabled={busy || p.newRows.length + p.overlaps.length === 0 || missingDescription}
             >
               {preview.canApply ? "반영하기" : "제안 보내기"}
             </button>

@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
   const terms = await prisma.glossary.findMany({
     where: reviewer
       ? {}
-      : { organization: { OR: [{ kind: { in: ["common", "reference"] } }, ...(user.organizationId ? [{ id: user.organizationId }] : [])] } },
+      : { status: { not: "rejected" }, organization: { OR: [{ kind: { in: ["common", "reference"] } }, ...(user.organizationId ? [{ id: user.organizationId }] : [])] } },
     include: { organization: { select: { name: true } } },
     orderBy: [{ organizationId: "asc" }, { korean: "asc" }],
   });
