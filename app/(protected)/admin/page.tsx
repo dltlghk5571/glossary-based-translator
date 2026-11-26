@@ -99,7 +99,11 @@ export default function AdminPage() {
     setError("");
     try {
       await request(`/api/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
-      setPendingRole(({ [id]: _drop, ...rest }) => rest);
+      setPendingRole((p) => {
+        const n = { ...p };
+        delete n[id];
+        return n;
+      });
     } catch (err) {
       setError(errorText(err));
     }

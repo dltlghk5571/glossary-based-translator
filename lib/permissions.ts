@@ -29,6 +29,11 @@ export function validateMembership(role: string, org: { kind: string } | null): 
   return null;
 }
 
+// otherActiveAdminCount: non-suspended admins other than the target.
+export function wouldRemoveLastAdmin(targetRole: string, newRole: string, otherActiveAdminCount: number): boolean {
+  return targetRole === "admin" && newRole !== "admin" && otherActiveAdminCount === 0;
+}
+
 export const canSetEssential = isReviewer;
 
 export function canUpload(a: Actor | null): boolean {

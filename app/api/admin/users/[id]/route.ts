@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generatePassword, getSessionUserFromRequest, hashPassword } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { validateMembership } from "@/lib/permissions";
+import { validateMembership, wouldRemoveLastAdmin } from "@/lib/permissions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic"; // session-cookie-dependent response -- never let Vercel/Next cache this across users
@@ -30,8 +30,8 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     return NextResponse.json({ ok: false, error: "user not found" }, { status: 404 });
   }
   if (target.role === "admin") {
-    const adminCount = await prisma.user.count({ where: { role: "admin" } });
-    if (adminCount <= 1) {
+    const otherActive = await prisma.user.count({ where: { role: "admin", suspended: false, id: { not: id } } });
+    if (otherActive === 0) {
       return NextResponse.json({ ok: false, error: "cannot delete the last admin account" }, { status: 400 });
     }
   }
@@ -86,7 +86,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const org = Number.isInteger(orgId) ? await prisma.organization.findUnique({ where: { id: orgId } }) : null;
     const bad = validateMembership(role, org);
     if (bad) return NextResponse.json({ ok: false, error: bad }, { status: 400 });
-    if (target.role === "admin" && role !== "admin" && (await prisma.user.count({ where: { role: "admin" } })) <= 1) {
+    const otherActive = await prisma.user.count({ where: { role: "admin", suspended: false, id: { not: id } } });
+    if (wouldRemoveLastAdmin(target.role, role, otherActive)) {
       return NextResponse.json({ ok: false, error: "last_admin" }, { status: 400 });
     }
     const user = await prisma.user.update({

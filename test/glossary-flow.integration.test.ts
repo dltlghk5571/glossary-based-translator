@@ -745,3 +745,22 @@ test("admin users: reviewer -> org_user with organizationId in one PATCH", async
   const { rows } = await db.query(`SELECT role, "organizationId" FROM "User" WHERE id = $1`, [r.json.user.id]);
   assert.deepEqual(rows[0], { role: "org_user", organizationId: org });
 });
+
+test("admin users: PATCH role-only to org role succeeds when existing org is kind=org", async () => {
+  const org = await orgId("org01");
+  const r = await adminCreate({ role: "org_user", organizationId: org });
+  assert.equal((await adminCall("PATCH", `/${r.json.user.id}`, { role: "org_reviewer" })).status, 200);
+  const { rows } = await db.query(`SELECT role, "organizationId" FROM "User" WHERE id = $1`, [r.json.user.id]);
+  assert.deepEqual(rows[0], { role: "org_reviewer", organizationId: org });
+});
+
+test("admin users: PATCH role + common/reference book as organization is 400 organization_required", async () => {
+  const r = await adminCreate({ role: "reviewer" });
+  const { rows } = await db.query(`SELECT id FROM "Organization" WHERE kind IN ('common','reference')`);
+  assert.ok(rows.length > 0);
+  for (const b of rows) {
+    const p = await adminCall("PATCH", `/${r.json.user.id}`, { role: "org_user", organizationId: b.id });
+    assert.equal(p.status, 400);
+    assert.equal(p.json.error, "organization_required");
+  }
+});

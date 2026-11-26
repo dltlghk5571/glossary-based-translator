@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ROLES, validateMembership,isReviewer, canCreateIn, canWriteTerm, canUpload, canAddFromTranslation, visibleBookFilter } from "./permissions.ts";
+import { ROLES, validateMembership, wouldRemoveLastAdmin, isReviewer, canCreateIn, canWriteTerm, canUpload, canAddFromTranslation, visibleBookFilter } from "./permissions.ts";
 
 const own = { organizationId: 5, bookKind: "org", essential: false } as const;
 test("org_reviewer writes own non-essential org term only", () => {
@@ -50,4 +50,11 @@ test("validateMembership: role/organization rule", () => {
   assert.equal(validateMembership("org_user", { kind: "org" }), null);
   assert.equal(validateMembership("reviewer", null), null);
   assert.equal(validateMembership("admin", { kind: "org" }), null);
+});
+
+test("wouldRemoveLastAdmin: only when demoting an admin with no other active admin", () => {
+  assert.equal(wouldRemoveLastAdmin("admin", "reviewer", 0), true);
+  assert.equal(wouldRemoveLastAdmin("admin", "reviewer", 1), false);
+  assert.equal(wouldRemoveLastAdmin("admin", "admin", 0), false);
+  assert.equal(wouldRemoveLastAdmin("reviewer", "org_user", 0), false);
 });
