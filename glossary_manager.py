@@ -151,8 +151,8 @@ def detect_conflicts(glossary_rows):
 
 
 def term_rank(row):
-    """Priority 1..5 (1 = highest), None for rejected: 1 common, 2 org essential
-    approved, 3 org approved, 4 org pending, 5 reference."""
+    """Tier 1..4 (1 = highest), None for rejected: 1 common, 2 org essential,
+    3 org non-essential, 4 reference. Approved vs pending never matters here."""
     status = row.get("status", "approved").strip()
     if status not in ("approved", "pending"):
         return None
@@ -160,23 +160,56 @@ def term_rank(row):
     if kind == "common":
         return 1
     if kind == "reference":
-        return 5
-    if status == "pending":
         return 4
     return 2 if row.get("essential") else 3
 
 
-def resolve_glossary(rows):
-    """Drop rejected rows, sort by (rank, ko_term), keep the first row per ko_term.
-    Row order then doubles as alias priority in match_terms."""
-    ranked = [(term_rank(r), r) for r in rows]
-    ranked = sorted(((k, r) for k, r in ranked if k is not None), key=lambda x: (x[0], x[1]["ko_term"]))
+def book_preference(row, partner_org_ids=()):
+    """Order inside a tier: own org (and non-org books) first, then partners in pick order."""
+    if row.get("book_kind") != "org" or row.get("is_own"):
+        return 0
+    org_id = row.get("org_id")
+    if org_id in partner_org_ids:
+        return list(partner_org_ids).index(org_id) + 1
+    return len(partner_org_ids) + 1
+
+
+def _ranked(rows, partner_org_ids):
+    ranked = [(term_rank(r), book_preference(r, partner_org_ids), r) for r in rows]
+    return sorted(((k, p, r) for k, p, r in ranked if k is not None),
+                  key=lambda x: (x[0], x[1], x[2]["ko_term"]))
+
+
+def resolve_glossary(rows, partner_org_ids=()):
+    """Drop rejected rows, sort by (tier, book preference, ko_term), keep the
+    first row per ko_term. Row order then doubles as alias priority in match_terms."""
     seen, out = set(), []
-    for _, r in ranked:
+    for _, _, r in _ranked(rows, partner_org_ids):
         ko = r["ko_term"].strip()
         if ko not in seen:
             seen.add(ko)
             out.append(r)
+    return out
+
+
+def term_choices(rows, ko_terms, partner_org_ids=()):
+    """Same-tier English conflicts (tiers 2-3 only) for the given ko_terms:
+    [{"ko_term", "current", "options": [{"en_term", "org_name"}, ...]}]; options[0] is the default."""
+    ranked = _ranked(rows, partner_org_ids)
+    out = []
+    for ko in ko_terms:
+        same = [(k, r) for k, _, r in ranked if r["ko_term"].strip() == ko]
+        if not same or same[0][0] not in (2, 3):
+            continue
+        options, seen = [], set()
+        for k, r in same:
+            en = r.get("en_term", "").strip()
+            if k != same[0][0] or not en or en.casefold() in seen:
+                continue
+            seen.add(en.casefold())
+            options.append({"en_term": en, "org_name": r.get("org_name", "")})
+        if len(options) >= 2:
+            out.append({"ko_term": ko, "current": options[0]["en_term"], "options": options})
     return out
 
 

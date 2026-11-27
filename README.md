@@ -230,18 +230,21 @@ lowercase with underscores (e.g. `central_executive_committee_reviewer`, `comput
 **Glossary books.** One `Organization` table holds every book, distinguished by `kind`:
 `common` (공통 단어장, all terms essential), `reference` (참고 단어장, the legacy ~435 terms,
 read-only for everyone, outside review) and `org` (34 organizations, codes `org01`..`org34`).
-A translation uses the common book + the logged-in organization's book + the reference book. When
-the same Korean term is in several books only the highest rank applies, and every rank is
-force-applied through placeholders:
+A translation uses the common book + the logged-in organization's book + the reference book, plus
+any partner organizations (협력기구) picked for that translation. When the same Korean term is in
+several books only the highest tier applies, and every tier is force-applied through placeholders:
 
-1. 공통 단어장 -> 2. 기구 필수 (approved) -> 3. 기구 비필수 (approved) -> 4. 기구 pending -> 5. 참고 단어장
+1. 공통 단어장 -> 2. 기구 필수 -> 3. 기구 비필수 -> 4. 참고 단어장
+
+Tiers 2-3 cover the own organization and partner organizations alike; approved vs pending does
+not matter for translation. Inside a tier the own organization's rendering is the default.
 
 `rejected` terms are never applied. Duplicates are judged per book + Korean term. Essential
 and review status are independent attributes; priority resolution is in `glossary_manager.py` (Python,
 tested by `test_glossary_priority.py`) and the review rules in `lib/glossary-rules.ts`.
 
-**Review flow.** A term added by an `org_reviewer` is non-essential and `pending` (applied at rank
-4 immediately). Editing an approved term makes it `pending` and stores the previous approved
+**Review flow.** A term added by an `org_reviewer` is non-essential and `pending` (applied at tier
+3 immediately). Editing an approved term makes it `pending` and stores the previous approved
 text in `approvedSnapshot`. A `reviewer`/`admin` approves or rejects; rejecting a new term marks
 it `rejected`, rejecting an edit restores the snapshot and `approved`. Essential terms and the
 common/reference books can't be edited or deleted by organizations. The review screen lists
@@ -250,7 +253,7 @@ pending terms of all organizations with an organization filter. The old 제안�
 
 **Translate flow.** After analysis, each missing term shows an AI-suggested English text (editable)
 and a choice: 단어장에 등록 (default; saved to the user's own organization as non-essential
-pending and applied immediately at rank 4) or AI 임의 번역 (not registered, LLM translates freely).
+pending and applied immediately at tier 3) or AI 임의 번역 (not registered, LLM translates freely).
 Available to `org_user` and `org_reviewer`.
 
 **Types.** Nine Types, stored in a DB table that the LLM prompt, UI and upload validation all

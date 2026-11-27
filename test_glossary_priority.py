@@ -3,23 +3,56 @@ import unittest
 import glossary_manager as gm
 
 
-def row(ko, en, kind, status="approved", essential=False, aliases=""):
+def row(ko, en, kind, status="approved", essential=False, aliases="", org_id=None, org_name="", is_own=False):
     return {"ko_term": ko, "en_term": en, "book_kind": kind, "status": status,
-            "essential": essential, "aliases": aliases}
+            "essential": essential, "aliases": aliases,
+            "org_id": org_id, "org_name": org_name, "is_own": is_own}
 
 
 class GlossaryPriorityTests(unittest.TestCase):
     def test_rank_table(self):
         self.assertEqual(gm.term_rank(row("a", "A", "common", essential=True)), 1)
-        self.assertEqual(gm.term_rank(row("a", "A", "common")), 1)
         self.assertEqual(gm.term_rank(row("a", "A", "org", essential=True)), 2)
+        self.assertEqual(gm.term_rank(row("a", "A", "org", status="pending", essential=True)), 2)
         self.assertEqual(gm.term_rank(row("a", "A", "org")), 3)
-        self.assertEqual(gm.term_rank(row("a", "A", "org", status="pending")), 4)
-        self.assertEqual(gm.term_rank(row("a", "A", "org", status="pending", essential=True)), 4)
-        self.assertEqual(gm.term_rank(row("a", "A", "reference")), 5)
-        self.assertEqual(gm.term_rank(row("a", "A", "reference", status="pending")), 5)
+        self.assertEqual(gm.term_rank(row("a", "A", "org", status="pending")), 3)
+        self.assertEqual(gm.term_rank(row("a", "A", "reference", status="pending")), 4)
         self.assertIsNone(gm.term_rank(row("a", "A", "org", status="rejected")))
-        self.assertIsNone(gm.term_rank(row("a", "A", "common", status="rejected")))
+
+    def test_own_org_wins_same_tier_and_partner_order_breaks_ties(self):
+        rows = [row("새터", "New Student Orientation", "org", org_id=31, org_name="전산학부 학생회"),
+                row("새터", "Freshmen Orientation", "org", org_id=1, org_name="중앙집행위원회", is_own=True)]
+        self.assertEqual(gm.resolve_glossary(rows, (31,))[0]["en_term"], "Freshmen Orientation")
+
+    def test_partner_essential_beats_own_non_essential_without_toggle(self):
+        rows = [row("새터", "Own", "org", org_id=1, is_own=True),
+                row("새터", "Partner", "org", essential=True, org_id=31, org_name="전산학부 학생회")]
+        self.assertEqual(gm.resolve_glossary(rows, (31,))[0]["en_term"], "Partner")
+        self.assertEqual(gm.term_choices(rows, ["새터"], (31,)), [])
+
+    def test_term_choices_same_tier_conflict(self):
+        rows = [row("새터", "Freshmen Orientation", "org", org_id=1, org_name="중앙집행위원회", is_own=True),
+                row("새터", "New Student Orientation", "org", status="pending", org_id=31, org_name="전산학부 학생회"),
+                row("새터", "freshmen orientation ", "org", org_id=17, org_name="기계공학과 학생회")]
+        self.assertEqual(gm.term_choices(rows, ["새터"], (31, 17)), [{
+            "ko_term": "새터", "current": "Freshmen Orientation",
+            "options": [{"en_term": "Freshmen Orientation", "org_name": "중앙집행위원회"},
+                        {"en_term": "New Student Orientation", "org_name": "전산학부 학생회"}]}])
+
+    def test_no_toggle_for_common_or_when_english_agrees(self):
+        common = [row("총학", "UA", "common", essential=True), row("총학", "Other", "org", essential=True, org_id=31)]
+        same = [row("총학", "UA", "org", org_id=1, is_own=True), row("총학", "ua", "org", org_id=31)]
+        self.assertEqual(gm.term_choices(common, ["총학"], (31,)), [])
+        self.assertEqual(gm.term_choices(same, ["총학"], (31,)), [])
+
+    def test_orgless_account_defaults_to_first_picked_partner(self):
+        rows = [row("새터", "B", "org", org_id=17, org_name="기계"), row("새터", "A", "org", org_id=31, org_name="전산")]
+        self.assertEqual(gm.resolve_glossary(rows, (31, 17))[0]["en_term"], "A")
+        self.assertEqual(gm.term_choices(rows, ["새터"], (31, 17))[0]["current"], "A")
+
+    def test_no_partners_means_no_choices(self):
+        rows = [row("새터", "A", "org", org_id=1, is_own=True), row("새터", "B", "reference")]
+        self.assertEqual(gm.term_choices(rows, ["새터"]), [])
 
     def test_same_korean_keeps_highest_rank(self):
         out = gm.resolve_glossary([row("회장", "Chair", "reference"),
