@@ -19,7 +19,9 @@ _SELECT_COLUMNS = """
     g.source,
     g."lastContext" AS last_context,
     g.essential,
-    o.kind AS book_kind
+    o.kind AS book_kind,
+    o.id AS org_id,
+    o.name AS org_name
 """
 
 
@@ -30,17 +32,22 @@ def fetch_type_values():
             return [r["value"] if isinstance(r, dict) else r[0] for r in cur.fetchall()]
 
 
-def fetch_glossary_rows(user_id=None):
-    """Common + reference books, plus the user's own organization book.
-    Includes rejected rows (missing-term detection); resolve_glossary drops them."""
+def fetch_glossary_rows(user_id=None, partner_org_ids=()):
+    """Common + reference books, the user's own organization book, and any partner
+    organization books (kind='org' only). Includes rejected rows (missing-term
+    detection); resolve_glossary drops them."""
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                f"""SELECT {_SELECT_COLUMNS} FROM "Glossary" g
+                f"""WITH me AS (SELECT "organizationId" AS org FROM "User" WHERE id = %s)
+                    SELECT {_SELECT_COLUMNS},
+                           COALESCE(g."organizationId" = (SELECT org FROM me), false) AS is_own
+                    FROM "Glossary" g
                     JOIN "Organization" o ON o.id = g."organizationId"
                     WHERE o.kind IN ('common', 'reference')
-                       OR g."organizationId" = (SELECT "organizationId" FROM "User" WHERE id = %s)
+                       OR g."organizationId" = (SELECT org FROM me)
+                       OR (o.kind = 'org' AND o.id = ANY(%s::int[]))
                     ORDER BY g.korean""",
-                (user_id,),
+                (user_id, list(partner_org_ids)),
             )
             return cur.fetchall()

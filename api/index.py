@@ -58,9 +58,22 @@ def send_json(handler, status, payload):
 # each defining their own `handler`) -- it falls back to single-app detection
 # and refuses to pick one. A single canonically-named file (api/index.py) with
 # one handler dispatching on self.path is the documented, unambiguous pattern.
+def parse_partner_org_ids(body):
+    """Positive int IDs from body["partner_org_ids"], de-duplicated in first-seen order.
+    Anything else is ignored; which IDs are real org books is decided by the SQL."""
+    raw = body.get("partner_org_ids")
+    if not isinstance(raw, list):
+        return ()
+    out = []
+    for v in raw:
+        if type(v) is int and v > 0 and v not in out:
+            out.append(v)
+    return tuple(out)
+
+
 ROUTES = {
-    "/api/analyze": lambda text, user_id: web_pipeline.analyze_text(text, user_id=user_id),
-    "/api/translate": lambda text, user_id: web_pipeline.translate_text(text, user_id=user_id),
+    "/api/analyze": lambda text, user_id, partners: web_pipeline.analyze_text(text, user_id=user_id, partner_org_ids=partners),
+    "/api/translate": lambda text, user_id, partners: web_pipeline.translate_text(text, user_id=user_id, partner_org_ids=partners),
 }
 
 
@@ -77,7 +90,7 @@ class handler(BaseHTTPRequestHandler):
             text = (body.get("text") or "").strip()
             if not text:
                 return send_json(self, 400, {"ok": False, "error": "text is required"})
-            result = route(text, user_id)
+            result = route(text, user_id, parse_partner_org_ids(body))
             send_json(self, 200, result)
         except web_pipeline.QuotaExceededError as e:
             send_json(self, 403, {"ok": False, "error": "quota_exceeded", "quota": e.quota})

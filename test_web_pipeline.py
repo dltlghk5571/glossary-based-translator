@@ -22,6 +22,17 @@ def stub_generate_fns(term_extraction_response="[]", translation_response="", re
     }
 
 
+def org_row(ko, en, org_id, org_name, is_own=False):
+    return {**GLOSSARY[0], "ko_term": ko, "en_term": en, "aliases": "", "book_kind": "org",
+            "essential": False, "org_id": org_id, "org_name": org_name, "is_own": is_own}
+
+
+PARTNER_ROWS = [
+    org_row("중앙운영위원회", "Central Steering Committee", 1, "중앙집행위원회", is_own=True),
+    org_row("중앙운영위원회", "Central Operative Committee", 31, "전산학부 학생회"),
+]
+
+
 class AnalyzeTextTests(unittest.TestCase):
     def setUp(self):
         import prompts
@@ -56,7 +67,7 @@ class AnalyzeTextTests(unittest.TestCase):
 
         web_pipeline.translate_text("안녕", user_id=7)
 
-        mock_fetch.assert_called_once_with(7)
+        mock_fetch.assert_called_once_with(7, ())
 
     @patch("web_pipeline.db_glossary.fetch_glossary_rows")
     @patch("web_pipeline.build_generate_fns")
@@ -111,6 +122,49 @@ class AnalyzeTextTests(unittest.TestCase):
         web_pipeline.analyze_text("중앙운영위원회")  # no user_id -- should not touch quota at all
 
         mock_get_quota.assert_not_called()
+
+
+class PartnerOrgTests(unittest.TestCase):
+    def setUp(self):
+        import prompts
+        p = patch("web_pipeline.db_glossary.fetch_type_values", return_value=prompts.DEFAULT_TYPE_VALUES)
+        p.start()
+        self.addCleanup(p.stop)
+
+    @patch("web_pipeline.db_translations.insert_translation")
+    @patch("web_pipeline.db_users.record_usage")
+    @patch("web_pipeline.db_users.get_quota", return_value={"suspended": False, "remaining": 5})
+    @patch("web_pipeline.db_glossary.fetch_glossary_rows")
+    @patch("web_pipeline.build_generate_fns")
+    def test_translate_returns_term_choices(self, mock_generate_fns, mock_fetch, *_):
+        mock_fetch.return_value = PARTNER_ROWS
+        mock_generate_fns.return_value = stub_generate_fns(translation_response="The __TERM_001__ met.")
+
+        result = web_pipeline.translate_text("중앙운영위원회", user_id=7, partner_org_ids=(31,))
+
+        mock_fetch.assert_called_once_with(7, (31,))
+        self.assertEqual(result["translation"], "The Central Steering Committee met.")
+        self.assertEqual(result["term_choices"], [{
+            "ko_term": "중앙운영위원회", "current": "Central Steering Committee",
+            "options": [{"en_term": "Central Steering Committee", "org_name": "중앙집행위원회"},
+                        {"en_term": "Central Operative Committee", "org_name": "전산학부 학생회"}]}])
+
+    @patch("web_pipeline.db_users.record_usage")
+    @patch("web_pipeline.db_users.get_quota", return_value={"suspended": False, "remaining": 5})
+    @patch("web_pipeline.db_glossary.fetch_glossary_rows")
+    @patch("web_pipeline.build_generate_fns")
+    def test_partner_term_is_not_missing(self, mock_generate_fns, mock_fetch, *_):
+        mock_fetch.return_value = [org_row("새터", "Orientation", 31, "전산학부 학생회")]
+        term_extraction_json = json.dumps([
+            {"ko_term": "새터", "type": "General", "context_sentence": "새터가 열린다.",
+             "suggested_translation": "OT", "priority": "high"}
+        ], ensure_ascii=False)
+        mock_generate_fns.return_value = stub_generate_fns(term_extraction_response=term_extraction_json)
+
+        result = web_pipeline.analyze_text("새터가 열린다.", user_id=7, partner_org_ids=(31,))
+
+        mock_fetch.assert_called_once_with(7, (31,))
+        self.assertEqual(result["missing_terms"], [])
 
 
 class TranslateTextTests(unittest.TestCase):

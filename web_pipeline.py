@@ -69,7 +69,7 @@ def _protect_glossary_terms(text, glossary):
     return "".join(pieces), placeholder_map, matches
 
 
-def analyze_text(text, user_id=None):
+def analyze_text(text, user_id=None, partner_org_ids=()):
     """Step 1: extract candidate terms, match against the glossary, surface
     missing ones for the user to fill in (saved as org pending terms via
     POST /api/glossary/suggest)."""
@@ -80,8 +80,8 @@ def analyze_text(text, user_id=None):
         if quota["remaining"] <= 0:
             raise QuotaExceededError(quota)
 
-    all_rows = db_glossary.fetch_glossary_rows(user_id)
-    active = gm.resolve_glossary(all_rows)
+    all_rows = db_glossary.fetch_glossary_rows(user_id, partner_org_ids)
+    active = gm.resolve_glossary(all_rows, partner_org_ids)
     usage = {}
     generate_fns = build_generate_fns(usage_tracker=usage)
 
@@ -106,7 +106,7 @@ def analyze_text(text, user_id=None):
     }
 
 
-def translate_text(text, user_id=None):
+def translate_text(text, user_id=None, partner_org_ids=()):
     """Step 2: protect glossary terms, translate, restore, audit, repair --
     same sequence as translation_graph.py's post-glossary-update nodes.
     Persists a Translation row (source/output text, warnings, glossary terms
@@ -118,7 +118,8 @@ def translate_text(text, user_id=None):
         if quota["remaining"] <= 0:
             raise QuotaExceededError(quota)
 
-    active = gm.resolve_glossary(db_glossary.fetch_glossary_rows(user_id))
+    all_rows = db_glossary.fetch_glossary_rows(user_id, partner_org_ids)
+    active = gm.resolve_glossary(all_rows, partner_org_ids)
     usage = {}
     generate_fns = build_generate_fns(usage_tracker=usage)
 
@@ -166,4 +167,5 @@ def translate_text(text, user_id=None):
         "translation": final_translation,
         "audit_report": audit_report,
         "warnings": warnings,
+        "term_choices": gm.term_choices(all_rows, list(dict.fromkeys(m["ko_term"] for m in matches)), partner_org_ids),
     }

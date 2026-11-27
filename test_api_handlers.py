@@ -77,7 +77,7 @@ class AnalyzeRouteTests(_HandlerServerTestCase):
         status, data = self.post("/api/analyze", {"text": "안녕하세요"}, headers=session_cookie(1))
         self.assertEqual(status, 200)
         self.assertEqual(data["missing_terms"], [])
-        mock_analyze.assert_called_once_with("안녕하세요", user_id=1)
+        mock_analyze.assert_called_once_with("안녕하세요", user_id=1, partner_org_ids=())
 
     @patch.dict(os.environ, {"SESSION_SECRET": TEST_SECRET})
     def test_rejects_empty_text(self):
@@ -140,12 +140,27 @@ class TranslateRouteTests(_HandlerServerTestCase):
         status, data = self.post("/api/translate", {"text": "안녕하세요"}, headers=session_cookie(42))
         self.assertEqual(status, 200)
         self.assertEqual(data["translation"], "Hello")
-        mock_translate.assert_called_once_with("안녕하세요", user_id=42)
+        mock_translate.assert_called_once_with("안녕하세요", user_id=42, partner_org_ids=())
 
     @patch.dict(os.environ, {"SESSION_SECRET": TEST_SECRET})
     def test_rejects_empty_text(self):
         status, data = self.post("/api/translate", {"text": ""}, headers=session_cookie(1))
         self.assertEqual(status, 400)
+
+    @patch.dict(os.environ, {"SESSION_SECRET": TEST_SECRET})
+    @patch("index.web_pipeline.translate_text")
+    def test_partner_ids_are_cleaned(self, mock_translate):
+        mock_translate.return_value = {"translation": "x", "audit_report": {"has_violation": False, "violations": [], "format_warnings": []}, "warnings": [], "term_choices": []}
+        status, _ = self.post("/api/translate", {"text": "안녕", "partner_org_ids": [31, "3", True, -1, None, 31, 17]}, headers=session_cookie(1))
+        self.assertEqual(status, 200)
+        mock_translate.assert_called_once_with("안녕", user_id=1, partner_org_ids=(31, 17))
+
+    @patch.dict(os.environ, {"SESSION_SECRET": TEST_SECRET})
+    @patch("index.web_pipeline.analyze_text")
+    def test_non_list_partner_ids_become_empty(self, mock_analyze):
+        mock_analyze.return_value = {"candidate_terms": [], "matched_terms": [], "missing_terms": [], "warnings": []}
+        self.post("/api/analyze", {"text": "안녕", "partner_org_ids": "31"}, headers=session_cookie(1))
+        mock_analyze.assert_called_once_with("안녕", user_id=1, partner_org_ids=())
 
 
 class UnknownRouteTests(_HandlerServerTestCase):
