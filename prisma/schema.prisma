@@ -15,9 +15,10 @@ datasource db {
 // kind: "common" (shared book), "reference" (read-only), "org" (one per organization)
 model Organization {
   id   Int    @id @default(autoincrement())
-  code String @unique
-  name String @unique
+  code String  @unique
+  name String  @unique
   kind String
+  slug String? @unique // English account-name stem: <slug>_reviewer / <slug>_user
 
   users User[]
   terms Glossary[]

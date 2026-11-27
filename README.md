@@ -223,7 +223,9 @@ a freshly issued password is shown exactly once). The session is a `${userId}.${
 signed with `SESSION_SECRET` (`lib/auth.ts` on the Next.js side, mirrored in `api/index.py` for
 the Python routes). Bootstrap the first admin from `ADMIN_PASSWORD` with
 `npx tsx scripts/seed-admin.ts` (idempotent, username `admin`). Reviewer/user accounts for all 34
-organizations are created by `scripts/create-org-accounts.ts` (see Deploy).
+organizations are created by `scripts/create-org-accounts.ts` (see Deploy), named
+`<slug>_reviewer` / `<slug>_user` from `Organization.slug`, the organization's English name in
+lowercase with underscores (e.g. `central_executive_committee_reviewer`, `computing_user`).
 
 **Glossary books.** One `Organization` table holds every book, distinguished by `kind`:
 `common` (공통 단어장, all terms essential), `reference` (참고 단어장, the legacy ~435 terms,

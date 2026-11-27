@@ -1,4 +1,4 @@
-// Creates <code>_reviewer / <code>_user accounts for every kind=org organization
+// Creates <slug>_reviewer / <slug>_user accounts (code when slug is unset) for every kind=org organization
 // and prints their credentials as CSV on stdout (progress goes to stderr):
 //   npx tsx scripts/create-org-accounts.ts > org-accounts.csv
 // Existing usernames are left untouched, so re-running is safe.
@@ -17,7 +17,7 @@ async function main() {
   let created = 0;
   for (const org of orgs) {
     for (const role of ["org_reviewer", "org_user"] as const) {
-      const username = `${org.code}_${role.slice(4)}`;
+      const username = `${org.slug ?? org.code}_${role.slice(4)}`;
       let pw = "(기존 계정, 변경 안 함)";
       if (!(await prisma.user.findUnique({ where: { username } }))) {
         pw = generatePassword();
