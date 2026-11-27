@@ -53,13 +53,6 @@ export const TEMPLATE_EXAMPLES: readonly UploadRow[] = [
   { rowNumber: 0, korean: "회장", english: "President", type: "직책", aliases: "", usageNote: "", description: "", essential: false },
 ];
 
-const ESSENTIAL_YES = new Set(["o", "○", "y", "예", "필수"]);
-
-// The 필수 cell: O/○/Y/예/필수 (any case) mean essential; anything else does not.
-export function parseEssential(text: string): boolean {
-  return ESSENTIAL_YES.has(text.trim().toLowerCase());
-}
-
 // What is stored: the common book is all essential; in an org book only a
 // reviewer/admin's 필수 mark counts (org_reviewers cannot set essential).
 export function effectiveEssential(rowEssential: boolean, bookKind: "common" | "org", reviewer: boolean): boolean {

@@ -14,7 +14,6 @@ import {
   splitAliases,
   type ExistingTerm,
   type UploadRow,
-  parseEssential,
   effectiveEssential,
 } from "./glossary-import.ts";
 
@@ -191,11 +190,6 @@ test("only an exact copy of a template example is skipped, and the skip is count
   );
   assert.equal(preview.skippedExamples, 1);
   assert.deepEqual(preview.newRows.map((r) => r.rowNumber), [4]);
-});
-
-test("parseEssential: O/○/Y/예/필수 (any case, trimmed) are true; X, 아니오, blank are false", () => {
-  for (const s of ["O", "o", " ○ ", "Y", "y", " 예 ", "필수"]) assert.equal(parseEssential(s), true, s);
-  for (const s of ["", "X", "x", "아니오", "N", "0"]) assert.equal(parseEssential(s), false, s);
 });
 
 test("effectiveEssential: common always, org follows row only for reviewers", () => {

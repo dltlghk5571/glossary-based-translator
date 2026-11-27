@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
-import { buildTemplate, readUploadRows, UploadFormatError } from "./glossary-excel.ts";
+import { buildTemplate, parseEssential, readUploadRows, UploadFormatError } from "./glossary-excel.ts";
 
 const LABELS = ["일반", "기구", "규정"];
 const EXAMPLES = [
-  { korean: "총학생회", english: "Undergraduate Student Council", type: "기구", aliases: "총학", usageNote: "공식 기구명으로만 사용", description: "" },
-  { korean: "회칙", english: "Constitution", type: "규정", aliases: "", usageNote: "", description: "" },
-  { korean: "회장", english: "President", type: "직책", aliases: "", usageNote: "", description: "" },
+  { korean: "총학생회", english: "Undergraduate Student Council", type: "기구", aliases: "총학", usageNote: "공식 기구명으로만 사용", description: "", essential: false },
+  { korean: "회칙", english: "Constitution", type: "규정", aliases: "", usageNote: "", description: "", essential: false },
+  { korean: "회장", english: "President", type: "직책", aliases: "", usageNote: "", description: "", essential: false },
 ];
 
 async function toBuffer(wb: ExcelJS.Workbook): Promise<Buffer> {
@@ -44,7 +44,7 @@ test("columns are found by header, and non-string cells read as trimmed text", a
   ws.addRow([{ richText: [{ text: "Student " }, { text: "Council" }] }, 2026, "  회의  "]);
   const rows = await readUploadRows(await toBuffer(wb));
   assert.deepEqual(rows, [
-    { rowNumber: 2, korean: "2026", english: "Student Council", type: "", aliases: "", usageNote: "회의", description: "" },
+    { rowNumber: 2, korean: "2026", english: "Student Council", type: "", aliases: "", usageNote: "회의", description: "", essential: false },
   ]);
 });
 
@@ -84,7 +84,7 @@ test("hyperlink, rich-text hyperlink, formula and date cells read as their displ
   ]);
   const rows = await readUploadRows(await toBuffer(wb));
   assert.deepEqual(rows, [
-    { rowNumber: 2, korean: "링크", english: "Rich Link", type: "", aliases: "계산", usageNote: "2026-01-05", description: "" },
+    { rowNumber: 2, korean: "링크", english: "Rich Link", type: "", aliases: "계산", usageNote: "2026-01-05", description: "", essential: false },
   ]);
 });
 
@@ -100,3 +100,37 @@ test("the template has a 설명 column that reads back as description", async ()
   const rows = await readUploadRows(await toBuffer(w2));
   assert.equal(rows[0].description, "뜻풀이");
 });
+
+test("the template has a 필수 column with an O,X dropdown", async () => {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await buildTemplate(LABELS, [{ ...EXAMPLES[0], essential: true }]));
+  const ws = wb.getWorksheet("용어집")!;
+  assert.equal(ws.getCell("G1").text, "필수");
+  assert.equal(ws.getCell("G2").text, "선택");
+  assert.equal(ws.getCell("G3").text, "O");
+  const v = ws.getCell("G10").dataValidation;
+  assert.equal(v.type, "list");
+  assert.equal(v.formulae?.[0], '"O,X"');
+});
+
+test("필수 column is read per row; a file without it reads all false", async () => {
+  const a = new ExcelJS.Workbook();
+  const wa = a.addWorksheet("용어집");
+  wa.addRow(["한국어 용어", "영어 번역", "분류", "필수"]);
+  wa.addRow(["가", "A", "일반", "O"]);
+  wa.addRow(["나", "B", "일반", ""]);
+  wa.addRow(["다", "C", "일반", "x"]);
+  assert.deepEqual((await readUploadRows(await toBuffer(a))).map((r) => r.essential), [true, false, false]);
+
+  const b = new ExcelJS.Workbook();
+  const wb = b.addWorksheet("용어집");
+  wb.addRow(["한국어 용어", "영어 번역", "분류", "다른 표기", "사용 메모", "설명"]);
+  wb.addRow(["가", "A", "일반", "", "", ""]);
+  assert.deepEqual((await readUploadRows(await toBuffer(b))).map((r) => r.essential), [false]);
+});
+
+test("parseEssential: O/○/Y/예/필수 (any case, trimmed) are true; X, 아니오, blank are false", () => {
+  for (const s of ["O", "o", " ○ ", "Y", "y", " 예 ", "필수"]) assert.equal(parseEssential(s), true, s);
+  for (const s of ["", "X", "x", "아니오", "N", "0"]) assert.equal(parseEssential(s), false, s);
+});
+
