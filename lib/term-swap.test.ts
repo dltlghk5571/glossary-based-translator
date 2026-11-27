@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findTermSpans, replaceTerm } from "./term-swap.ts";
+import { findChoiceSpans, findTermSpans, replaceTerm } from "./term-swap.ts";
 
 test("case-insensitive match keeps canonical term", () => {
   assert.deepEqual(findTermSpans("the central executive committee met", ["Central Executive Committee"]), [
@@ -33,6 +33,16 @@ test("swap all occurrences and back", () => {
 
 test("swap to a superset rendering does not double-replace", () => {
   assert.equal(replaceTerm("Orientation day", ["Orientation"], "Orientation", "Freshmen Orientation"), "Freshmen Orientation day");
+});
+
+test("other glossary renderings block a contained toggle term", () => {
+  const text = "The Central Executive Committee and the Committee met.";
+  const spans = findChoiceSpans(text, ["Committee"], ["Central Executive Committee"]);
+  assert.deepEqual(spans, [{ start: 40, end: 49, term: "Committee" }]);
+  assert.equal(
+    replaceTerm(text, ["Committee", "Central Executive Committee"], "Committee", "Commission"),
+    "The Central Executive Committee and the Commission met.",
+  );
 });
 
 test("other terms are untouched", () => {

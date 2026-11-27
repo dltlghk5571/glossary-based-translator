@@ -60,6 +60,7 @@ export default function TranslateClient({ canRegister, ownOrganizationId }: { ca
       const result = await translate(text, partners);
       setTranslateResult(result);
       setResultKey((k) => k + 1);
+      setPartners([]); // spec: each translation starts with no partner organizations
       setAnalyzeResult(null);
       setBlockedQuota(null);
       setPhase("idle");

@@ -149,6 +149,14 @@ class TranslateRouteTests(_HandlerServerTestCase):
 
     @patch.dict(os.environ, {"SESSION_SECRET": TEST_SECRET})
     @patch("index.web_pipeline.translate_text")
+    def test_out_of_range_and_excess_partner_ids_are_dropped(self, mock_translate):
+        mock_translate.return_value = {"translation": "x", "audit_report": {"has_violation": False, "violations": [], "format_warnings": []}, "warnings": [], "term_choices": []}
+        status, _ = self.post("/api/translate", {"text": "안녕", "partner_org_ids": [2**40, 10**30, 2147483648] + list(range(1, 151))}, headers=session_cookie(1))
+        self.assertEqual(status, 200)
+        self.assertEqual(mock_translate.call_args.kwargs["partner_org_ids"], tuple(range(1, 98)))
+
+    @patch.dict(os.environ, {"SESSION_SECRET": TEST_SECRET})
+    @patch("index.web_pipeline.translate_text")
     def test_partner_ids_are_cleaned(self, mock_translate):
         mock_translate.return_value = {"translation": "x", "audit_report": {"has_violation": False, "violations": [], "format_warnings": []}, "warnings": [], "term_choices": []}
         status, _ = self.post("/api/translate", {"text": "안녕", "partner_org_ids": [31, "3", True, -1, None, 31, 17]}, headers=session_cookie(1))

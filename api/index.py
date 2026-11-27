@@ -59,14 +59,15 @@ def send_json(handler, status, payload):
 # and refuses to pick one. A single canonically-named file (api/index.py) with
 # one handler dispatching on self.path is the documented, unambiguous pattern.
 def parse_partner_org_ids(body):
-    """Positive int IDs from body["partner_org_ids"], de-duplicated in first-seen order.
-    Anything else is ignored; which IDs are real org books is decided by the SQL."""
+    """Positive int4 IDs from the first 100 entries of body["partner_org_ids"],
+    de-duplicated in first-seen order (there are 34 orgs). Anything else is ignored;
+    which IDs are real org books is decided by the SQL."""
     raw = body.get("partner_org_ids")
     if not isinstance(raw, list):
         return ()
     out = []
-    for v in raw:
-        if type(v) is int and v > 0 and v not in out:
+    for v in raw[:100]:
+        if type(v) is int and 0 < v <= 2147483647 and v not in out:
             out.append(v)
     return tuple(out)
 

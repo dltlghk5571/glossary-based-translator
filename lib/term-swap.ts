@@ -23,6 +23,12 @@ export function findTermSpans(text: string, terms: string[]): TermSpan[] {
   return spans.sort((a, b) => a.start - b.start);
 }
 
+// Spans of the toggleable terms only, with every other applied glossary rendering claiming
+// text too, so a toggle term inside another term's rendering is never offered or swapped.
+export function findChoiceSpans(text: string, choiceTerms: string[], otherTerms: string[]): TermSpan[] {
+  return findTermSpans(text, [...choiceTerms, ...otherTerms]).filter((s) => choiceTerms.includes(s.term));
+}
+
 // Replaces every span of `from` (as found among `terms`) with `to`; other text is untouched.
 export function replaceTerm(text: string, terms: string[], from: string, to: string): string {
   let out = "";

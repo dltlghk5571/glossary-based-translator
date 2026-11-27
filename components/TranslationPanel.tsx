@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import type { TermChoice, TranslateResult } from "@/lib/types";
-import { findTermSpans, replaceTerm } from "@/lib/term-swap";
+import { findChoiceSpans, replaceTerm } from "@/lib/term-swap";
 
 export default function TranslationPanel({ result }: { result: TranslateResult }) {
   const [copied, setCopied] = useState(false);
@@ -11,17 +11,19 @@ export default function TranslationPanel({ result }: { result: TranslateResult }
   const [current, setCurrent] = useState<Record<string, string>>(() =>
     Object.fromEntries((result.term_choices ?? []).map((c) => [c.ko_term, c.current])),
   );
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<number | null>(null); // start offset of the clicked occurrence
 
   const choices = result.term_choices ?? [];
   const terms = Object.values(current);
-  const spans = findTermSpans(text, terms);
+  // Other applied renderings (common terms etc.) claim their text so a toggle never edits inside them.
+  const blockers = (result.applied_terms ?? []).filter((t) => !terms.includes(t));
+  const spans = findChoiceSpans(text, terms, blockers);
   const koByTerm: Record<string, string> = Object.fromEntries(Object.entries(current).map(([ko, en]) => [en, ko]));
   const choiceByKo: Record<string, TermChoice> = Object.fromEntries(choices.map((c) => [c.ko_term, c]));
   const unfound = choices.filter((c) => !spans.some((s) => s.term === current[c.ko_term]));
 
   function pick(ko: string, en: string) {
-    setText(replaceTerm(text, terms, current[ko], en));
+    setText(replaceTerm(text, [...terms, ...blockers], current[ko], en));
     setCurrent({ ...current, [ko]: en });
     setOpen(null);
   }
@@ -42,8 +44,8 @@ export default function TranslationPanel({ result }: { result: TranslateResult }
       <span key={sp.start} style={{ position: "relative" }}>
         <button
           type="button"
-          onClick={() => setOpen(open === ko ? null : ko)}
-          aria-expanded={open === ko}
+          onClick={() => setOpen(open === sp.start ? null : sp.start)}
+          aria-expanded={open === sp.start}
           title={`${ko} — 다른 표기 선택`}
           style={{
             font: "inherit",
@@ -58,7 +60,7 @@ export default function TranslationPanel({ result }: { result: TranslateResult }
         >
           {text.slice(sp.start, sp.end)}
         </button>
-        {open === ko && choice && (
+        {open === sp.start && choice && (
           <span
             onKeyDown={(e) => e.key === "Escape" && setOpen(null)}
             style={{

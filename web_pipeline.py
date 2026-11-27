@@ -167,5 +167,7 @@ def translate_text(text, user_id=None, partner_org_ids=()):
         "translation": final_translation,
         "audit_report": audit_report,
         "warnings": warnings,
+        # Every applied rendering, so the result screen never swaps text inside another glossary term.
+        "applied_terms": sorted(set(placeholder_map.values())),
         "term_choices": gm.term_choices(all_rows, list(dict.fromkeys(m["ko_term"] for m in matches)), partner_org_ids),
     }

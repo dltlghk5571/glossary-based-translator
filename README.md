@@ -257,7 +257,7 @@ pending and applied immediately at tier 3) or AI 임의 번역 (not registered, 
 Available to `org_user` and `org_reviewer`.
 
 **협력기구 (partner organizations).** Optionally, pick partner organizations on the translate
-screen (for joint projects). The choice lives only for that page visit and is never stored. Their
+screen (for joint projects). The choice is never stored and is cleared after each translation. Their
 books join tiers 2-3 next to the own organization's book. When the same Korean term has different
 English renderings within one tier, the result marks it as a clickable term that defaults to the
 own organization's rendering; clicking lists the alternatives with their organization and swaps the

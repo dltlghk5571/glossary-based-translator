@@ -144,6 +144,7 @@ class PartnerOrgTests(unittest.TestCase):
 
         mock_fetch.assert_called_once_with(7, (31,))
         self.assertEqual(result["translation"], "The Central Steering Committee met.")
+        self.assertEqual(result["applied_terms"], ["Central Steering Committee"])
         self.assertEqual(result["term_choices"], [{
             "ko_term": "중앙운영위원회", "current": "Central Steering Committee",
             "options": [{"en_term": "Central Steering Committee", "org_name": "중앙집행위원회"},

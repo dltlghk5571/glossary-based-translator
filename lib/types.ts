@@ -50,6 +50,7 @@ export type TranslateResult = {
   audit_report: AuditReport;
   warnings: string[];
   term_choices: TermChoice[];
+  applied_terms: string[];
 };
 
 export type GlossaryTerm = {
