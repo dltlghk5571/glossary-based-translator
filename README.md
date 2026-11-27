@@ -256,6 +256,14 @@ and a choice: 단어장에 등록 (default; saved to the user's own organization
 pending and applied immediately at tier 3) or AI 임의 번역 (not registered, LLM translates freely).
 Available to `org_user` and `org_reviewer`.
 
+**협력기구 (partner organizations).** Optionally, pick partner organizations on the translate
+screen (for joint projects). The choice lives only for that page visit and is never stored. Their
+books join tiers 2-3 next to the own organization's book. When the same Korean term has different
+English renderings within one tier, the result marks it as a clickable term that defaults to the
+own organization's rendering; clicking lists the alternatives with their organization and swaps the
+text in place (no new LLM call, nothing saved). Renderings the repair step changed so they can't be
+found are listed under 위치를 찾지 못한 용어.
+
 **Types.** Nine Types, stored in a DB table that the LLM prompt, UI and upload validation all
 read: the original eight plus `Internal` (내부·기타; a description is required). `reviewer`/`admin`
 can add Types; rename/delete isn't supported.

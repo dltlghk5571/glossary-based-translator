@@ -44,17 +44,17 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-export function analyze(text: string) {
+export function analyze(text: string, partnerOrgIds: number[] = []) {
   return request<AnalyzeResult>("/api/analyze", {
     method: "POST",
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, partner_org_ids: partnerOrgIds }),
   });
 }
 
-export function translate(text: string) {
+export function translate(text: string, partnerOrgIds: number[] = []) {
   return request<TranslateResult>("/api/translate", {
     method: "POST",
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, partner_org_ids: partnerOrgIds }),
   });
 }
 

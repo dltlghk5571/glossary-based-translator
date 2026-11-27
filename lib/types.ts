@@ -38,10 +38,18 @@ export type AuditReport = {
   format_warnings: string[];
 };
 
+// A same-tier glossary conflict in a translation; options[0] is the default (= current).
+export type TermChoice = {
+  ko_term: string;
+  current: string;
+  options: { en_term: string; org_name: string }[];
+};
+
 export type TranslateResult = {
   translation: string;
   audit_report: AuditReport;
   warnings: string[];
+  term_choices: TermChoice[];
 };
 
 export type GlossaryTerm = {

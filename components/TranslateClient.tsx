@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { analyze, getQuota, QuotaExceededClientError, listGlossaryTypes, requestTopUp, addTermFromTranslation, translate } from "@/lib/api";
-import type { AnalyzeResult, CandidateTerm, GlossaryTypeOption, QuotaInfo, TranslateResult } from "@/lib/types";
+import { analyze, getQuota, QuotaExceededClientError, listGlossaryTypes, listOrganizations, requestTopUp, addTermFromTranslation, translate } from "@/lib/api";
+import type { AnalyzeResult, CandidateTerm, GlossaryTypeOption, OrganizationInfo, QuotaInfo, TranslateResult } from "@/lib/types";
 import TranslationPanel from "@/components/TranslationPanel";
 
 type MissingEdit = { en_term: string; aliases: string; register: boolean; type: string; description: string };
@@ -15,7 +15,7 @@ const SAVE_ERRORS: Record<string, string> = {
 };
 type Phase = "idle" | "analyzing" | "reviewing" | "translating";
 
-export default function TranslateClient({ canRegister }: { canRegister: boolean }) {
+export default function TranslateClient({ canRegister, ownOrganizationId }: { canRegister: boolean; ownOrganizationId: number | null }) {
   const [text, setText] = useState("");
   const [phase, setPhase] = useState<Phase>("idle");
   const [analyzeResult, setAnalyzeResult] = useState<AnalyzeResult | null>(null);
@@ -27,6 +27,10 @@ export default function TranslateClient({ canRegister }: { canRegister: boolean 
   const [blockedQuota, setBlockedQuota] = useState<{ limit: number; used: number; bonus: number; remaining: number } | null>(null);
   const [topUpNote, setTopUpNote] = useState("");
   const [requestingTopUp, setRequestingTopUp] = useState(false);
+  // Partner organizations for this visit only (pick order = array order); never stored.
+  const [partnerOrgs, setPartnerOrgs] = useState<OrganizationInfo[]>([]);
+  const [partners, setPartners] = useState<number[]>([]);
+  const [resultKey, setResultKey] = useState(0);
 
   async function loadQuota() {
     try {
@@ -42,13 +46,20 @@ export default function TranslateClient({ canRegister }: { canRegister: boolean 
     listGlossaryTypes().then((r) => setTypes(r.types)).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    listOrganizations()
+      .then((r) => setPartnerOrgs(r.organizations.filter((o) => o.kind === "org" && o.id !== ownOrganizationId)))
+      .catch(() => {}); // non-fatal: the picker just stays hidden
+  }, [ownOrganizationId]);
+
   const busy = phase === "analyzing" || phase === "translating";
 
   async function runTranslate() {
     setPhase("translating");
     try {
-      const result = await translate(text);
+      const result = await translate(text, partners);
       setTranslateResult(result);
+      setResultKey((k) => k + 1);
       setAnalyzeResult(null);
       setBlockedQuota(null);
       setPhase("idle");
@@ -71,7 +82,7 @@ export default function TranslateClient({ canRegister }: { canRegister: boolean 
     setTranslateResult(null);
     setPhase("analyzing");
     try {
-      const result = await analyze(text);
+      const result = await analyze(text, partners);
       if (result.missing_terms.length === 0) {
         await runTranslate();
         return;
@@ -99,6 +110,10 @@ export default function TranslateClient({ canRegister }: { canRegister: boolean 
       }
       setPhase("idle");
     }
+  }
+
+  function togglePartner(id: number) {
+    setPartners((prev) => (prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]));
   }
 
   function updateEdit(koTerm: string, field: keyof MissingEdit, value: string | boolean) {
@@ -161,6 +176,22 @@ export default function TranslateClient({ canRegister }: { canRegister: boolean 
       </div>
 
       <section className="card">
+        {partnerOrgs.length > 0 && (
+          <details style={{ marginBottom: 10 }}>
+            <summary>
+              협력기구 (선택)
+              {partners.length > 0 && <span className="hint"> · {partners.map((id) => partnerOrgs.find((o) => o.id === id)?.name).join(", ")}</span>}
+            </summary>
+            <p className="hint">공동 사업 상대 기구의 단어장도 함께 적용해요. 겹치는 용어는 번역 결과에서 골라 바꿀 수 있어요.</p>
+            <fieldset disabled={busy || phase === "reviewing"} style={{ border: 0, padding: 0, margin: 0, display: "flex", flexWrap: "wrap", gap: "4px 14px" }}>
+              {partnerOrgs.map((o) => (
+                <label key={o.id}>
+                  <input type="checkbox" checked={partners.includes(o.id)} onChange={() => togglePartner(o.id)} /> {o.name}
+                </label>
+              ))}
+            </fieldset>
+          </details>
+        )}
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -269,7 +300,7 @@ export default function TranslateClient({ canRegister }: { canRegister: boolean 
         </section>
       )}
 
-      {translateResult && <TranslationPanel result={translateResult} />}
+      {translateResult && <TranslationPanel key={resultKey} result={translateResult} />}
     </main>
   );
 }
