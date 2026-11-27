@@ -12,6 +12,7 @@ export type UploadRow = {
   aliases: string;
   usageNote: string;
   description: string;
+  essential: boolean; // the file's 필수 cell; effectiveEssential decides what is stored
 };
 
 // `type` is normalized to a DB type value; originalType is what the cell said.
@@ -47,10 +48,23 @@ export type UploadPreview = {
 };
 
 export const TEMPLATE_EXAMPLES: readonly UploadRow[] = [
-  { rowNumber: 0, korean: "총학생회", english: "Undergraduate Student Council", type: "기구", aliases: "총학", usageNote: "공식 기구명으로만 사용", description: "" },
-  { rowNumber: 0, korean: "회칙", english: "Constitution", type: "규정", aliases: "", usageNote: "", description: "" },
-  { rowNumber: 0, korean: "회장", english: "President", type: "직책", aliases: "", usageNote: "", description: "" },
+  { rowNumber: 0, korean: "총학생회", english: "Undergraduate Student Council", type: "기구", aliases: "총학", usageNote: "공식 기구명으로만 사용", description: "", essential: false },
+  { rowNumber: 0, korean: "회칙", english: "Constitution", type: "규정", aliases: "", usageNote: "", description: "", essential: false },
+  { rowNumber: 0, korean: "회장", english: "President", type: "직책", aliases: "", usageNote: "", description: "", essential: false },
 ];
+
+const ESSENTIAL_YES = new Set(["o", "○", "y", "예", "필수"]);
+
+// The 필수 cell: O/○/Y/예/필수 (any case) mean essential; anything else does not.
+export function parseEssential(text: string): boolean {
+  return ESSENTIAL_YES.has(text.trim().toLowerCase());
+}
+
+// What is stored: the common book is all essential; in an org book only a
+// reviewer/admin's 필수 mark counts (org_reviewers cannot set essential).
+export function effectiveEssential(rowEssential: boolean, bookKind: "common" | "org", reviewer: boolean): boolean {
+  return bookKind === "common" || (reviewer && rowEssential);
+}
 
 // Blank -> null (a problem); label or value -> value; anything else -> "Internal".
 export function normalizeType(input: string, types: TypeOption[]): string | null {
@@ -109,7 +123,7 @@ function isBlank(r: UploadRow): boolean {
 function isExample(r: UploadRow): boolean {
   return TEMPLATE_EXAMPLES.some(
     (e) =>
-      e.korean === r.korean && e.english === r.english && e.type === r.type && e.aliases === r.aliases && e.usageNote === r.usageNote && e.description === r.description
+      e.korean === r.korean && e.english === r.english && e.type === r.type && e.aliases === r.aliases && e.usageNote === r.usageNote && e.description === r.description && e.essential === r.essential
   );
 }
 
@@ -167,6 +181,7 @@ export type ApplyPlan =
         description?: string;
         status: PlanStatus;
         source: string;
+        essential: boolean; // raw file value; executePlans applies effectiveEssential
       };
       aliasRemovals: { termId: number; surface: string }[];
     };
@@ -211,7 +226,7 @@ export function planApply(
     }
   }
 
-  const data: Extract<ApplyPlan, { kind: "create" | "update" }>["data"] = { english: row.english, type: row.type, status, source };
+  const data: Extract<ApplyPlan, { kind: "create" | "update" }>["data"] = { english: row.english, type: row.type, status, source, essential: row.essential };
   if (aliases.length) data.aliases = aliases.join(", ");
   if (row.usageNote) data.usageNote = row.usageNote;
   if (row.description) data.description = row.description;

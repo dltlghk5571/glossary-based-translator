@@ -14,6 +14,8 @@ import {
   splitAliases,
   type ExistingTerm,
   type UploadRow,
+  parseEssential,
+  effectiveEssential,
 } from "./glossary-import.ts";
 
 const TYPES = [
@@ -24,7 +26,7 @@ const TYPES = [
 ];
 
 function row(rowNumber: number, korean: string, english: string, extra: Partial<UploadRow> = {}): UploadRow {
-  return { rowNumber, korean, english, type: "일반", aliases: "", usageNote: "", description: "", ...extra };
+  return { rowNumber, korean, english, type: "일반", aliases: "", usageNote: "", description: "", essential: false, ...extra };
 }
 
 const nrow = (r: UploadRow, extra = {}) => ({ ...r, originalType: r.type, ...extra });
@@ -145,7 +147,7 @@ test("planApply: replacing a same_term collision updates only non-blank fields",
     kind: "update",
     existingId: 1,
     korean: "총학생회",
-    data: { english: "New", type: "General", status: "approved", source: "excel" },
+    data: { english: "New", type: "General", status: "approved", source: "excel", essential: false },
     aliasRemovals: [],
   });
 });
@@ -189,4 +191,29 @@ test("only an exact copy of a template example is skipped, and the skip is count
   );
   assert.equal(preview.skippedExamples, 1);
   assert.deepEqual(preview.newRows.map((r) => r.rowNumber), [4]);
+});
+
+test("parseEssential: O/○/Y/예/필수 (any case, trimmed) are true; X, 아니오, blank are false", () => {
+  for (const s of ["O", "o", " ○ ", "Y", "y", " 예 ", "필수"]) assert.equal(parseEssential(s), true, s);
+  for (const s of ["", "X", "x", "아니오", "N", "0"]) assert.equal(parseEssential(s), false, s);
+});
+
+test("effectiveEssential: common always, org follows row only for reviewers", () => {
+  assert.equal(effectiveEssential(false, "common", true), true);
+  assert.equal(effectiveEssential(false, "common", false), true);
+  assert.equal(effectiveEssential(true, "org", true), true);
+  assert.equal(effectiveEssential(false, "org", true), false);
+  assert.equal(effectiveEssential(true, "org", false), false);
+});
+
+test("planApply carries the row's essential into data", () => {
+  const plan = planApply(nrow(row(3, "가", "A", { essential: true })), [], {}, "excel", "approved");
+  assert.equal(plan.kind, "create");
+  assert.equal(plan.data.essential, true);
+});
+
+test("a template example with 필수 = O is a real row, not a skipped example", () => {
+  const preview = classifyUpload([{ ...TEMPLATE_EXAMPLES[1], rowNumber: 3, essential: true }], [], TYPES);
+  assert.equal(preview.skippedExamples, 0);
+  assert.equal(preview.newRows.length, 1);
 });
