@@ -79,7 +79,7 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  monthlyTokenLimit    Int      @default(100000)
+  monthlyTokenLimit    Int      @default(250000)
   tokensUsedThisPeriod Int      @default(0)
   bonusTokens          Int      @default(0)
   periodStart          DateTime @default(now())
