@@ -4,6 +4,7 @@ import type { Prisma } from "./generated/prisma/client";
 import { prisma } from "./prisma";
 import { MAX_UPLOAD_BYTES, UploadFormatError, readUploadRows } from "./glossary-excel";
 import {
+  effectiveEssential,
   findSurfaceConflicts,
   planSurfaces,
   splitAliases,
@@ -14,7 +15,7 @@ import {
 } from "./glossary-import";
 import { applyEdit } from "./glossary-rules";
 import { dbData, loadTermScope } from "./glossary-server";
-import { canUpload, type Actor } from "./permissions";
+import { canUpload, isReviewer, type Actor } from "./permissions";
 
 export type Tx = Prisma.TransactionClient;
 
@@ -95,11 +96,11 @@ export function parseDescriptions(raw: unknown): Record<string, string> {
 export async function resolveUploadBook(
   user: Actor,
   form: FormData
-): Promise<{ organizationId: number } | { status: number; body: Record<string, unknown> }> {
+): Promise<{ organizationId: number; kind: "common" | "org" } | { status: number; body: Record<string, unknown> }> {
   if (!canUpload(user)) return { status: 403, body: { ok: false, error: "forbidden" } };
   if (user.role === "org_reviewer") {
     if (user.organizationId === null) return { status: 400, body: { ok: false, error: "no_organization" } };
-    return { organizationId: user.organizationId };
+    return { organizationId: user.organizationId, kind: "org" };
   }
   const raw = form.get("organizationId");
   const id = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : null;
@@ -107,7 +108,7 @@ export async function resolveUploadBook(
   const book = await prisma.organization.findUnique({ where: { id }, select: { kind: true } });
   if (!book) return { status: 404, body: { ok: false, error: "organization_not_found" } };
   if (book.kind === "reference") return { status: 403, body: { ok: false, error: "forbidden" } };
-  return { organizationId: id };
+  return { organizationId: id, kind: book.kind === "common" ? "common" : "org" };
 }
 
 // Runs inside the caller's transaction; throws SurfaceConflictError (so the
@@ -116,10 +117,12 @@ export async function resolveUploadBook(
 // snapshots the approved text and goes pending.
 export async function executePlans(tx: Tx, plans: ApplyPlan[], organizationId: number, actorRole: string): Promise<void> {
   const book = await tx.organization.findUnique({ where: { id: organizationId }, select: { kind: true } });
-  const essential = book?.kind === "common";
+  const bookKind = book?.kind === "common" ? "common" : "org";
+  const reviewer = isReviewer({ role: actorRole, organizationId: null });
   const touched = new Set<string>();
   for (const plan of plans) {
     if (plan.kind === "skip") continue;
+    const essential = effectiveEssential(plan.data.essential, bookKind, reviewer);
     planSurfaces(plan).forEach((s) => touched.add(s));
     for (const removal of plan.aliasRemovals) {
       const term = await loadTermScope(removal.termId, tx);
@@ -131,9 +134,9 @@ export async function executePlans(tx: Tx, plans: ApplyPlan[], organizationId: n
     if (plan.kind === "update") {
       const current = await loadTermScope(plan.existingId as number, tx);
       if (!current || current.organizationId !== organizationId) continue;
-      const { status: _s, source, ...patch } = plan.data;
+      const { status: _s, source, essential: _e, ...patch } = plan.data;
       const edit = applyEdit(current, patch, actorRole);
-      await tx.glossary.update({ where: { id: current.id }, data: dbData({ ...edit, source }) });
+      await tx.glossary.update({ where: { id: current.id }, data: dbData({ ...edit, source, essential }) });
     } else {
       await tx.glossary.create({
         data: { korean: plan.korean, ...plan.data, organizationId, essential },

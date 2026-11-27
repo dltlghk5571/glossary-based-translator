@@ -95,12 +95,12 @@ after(async () => {
 
 // ---- Excel upload (template / preview / apply) ----
 
-type Cells = string[]; // 한국어, 영어, 분류, 다른 표기, 사용 메모, 설명
+type Cells = string[]; // 한국어, 영어, 분류, 다른 표기, 사용 메모, 설명, 필수
 
 async function xlsx(rows: Cells[]): Promise<Blob> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("용어집");
-  ws.addRow(["한국어 용어", "영어 번역", "분류", "다른 표기", "사용 메모", "설명"]);
+  ws.addRow(["한국어 용어", "영어 번역", "분류", "다른 표기", "사용 메모", "설명", "필수"]);
   for (const r of rows) ws.addRow(r);
   return new Blob([await wb.xlsx.writeBuffer()]);
 }
@@ -255,6 +255,56 @@ test("upload (reviewer): overlaps are kept by default; a term added after previe
   const { body } = await upload("apply", reviewer.id, file, { organizationId: org });
   assert.deepEqual(body.counts, { added: 0, replaced: 0, kept: 1, excluded: 0 });
   assert.equal((await glossaryRow(korean)).english, "Approved meanwhile");
+});
+
+test("upload (reviewer): 필수 = O into an org book creates an essential term; blank creates non-essential", async () => {
+  const org = await orgId("org01");
+  const reviewer = await createUser("reviewer");
+  const yes = itestTerm();
+  const no = itestTerm();
+  const file = await xlsx([[yes, "Yes", "일반", "", "", "", "O"], [no, "No", "일반", "", "", "", ""]]);
+  const preview = await upload("preview", reviewer.id, file, { organizationId: org });
+  assert.deepEqual(preview.body.preview.newRows.map((r: { essential: boolean }) => r.essential), [true, false]);
+  assert.equal(preview.body.ignoredEssential, 0);
+  const { status, body } = await upload("apply", reviewer.id, file, { organizationId: org });
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal((await glossaryRow(yes)).essential, true);
+  assert.equal((await glossaryRow(no)).essential, false);
+});
+
+test("upload (reviewer): replacing an essential term with a blank 필수 makes it non-essential", async () => {
+  const org = await orgId("org01");
+  const reviewer = await createUser("reviewer");
+  const korean = itestTerm();
+  const id = await insertTerm(korean, "Old", org, { essential: true });
+  const { status, body } = await upload("apply", reviewer.id, await xlsx([[korean, "Changed", "일반"]]), {
+    organizationId: org,
+    decisions: { [`${id}:${korean}`]: "replace" },
+  });
+  assert.equal(status, 200, JSON.stringify(body));
+  const r = await glossaryRow(korean);
+  assert.deepEqual([r.english, r.essential], ["Changed", false]);
+});
+
+test("upload (reviewer): into common, X still creates an essential term", async () => {
+  const reviewer = await createUser("reviewer");
+  const fresh = itestTerm();
+  const res = await upload("apply", reviewer.id, await xlsx([[fresh, "New", "일반", "", "", "", "X"]]), { organizationId: await orgId("common") });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal((await glossaryRow(fresh)).essential, true);
+});
+
+test("upload (org_reviewer): 필수 = O is ignored (non-essential) and preview reports ignoredEssential = 1", async () => {
+  const org = await orgId("org01");
+  const u = await createUser("org_reviewer", org);
+  const fresh = itestTerm();
+  const file = await xlsx([[fresh, "New", "일반", "", "", "", "O"]]);
+  const preview = await upload("preview", u.id, file);
+  assert.equal(preview.body.ignoredEssential, 1);
+  assert.equal(preview.body.preview.newRows[0].essential, false);
+  const res = await upload("apply", u.id, file);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal((await glossaryRow(fresh)).essential, false);
 });
 
 test("upload (org_reviewer): rows land pending in own org; replacing an approved term snapshots it", async () => {

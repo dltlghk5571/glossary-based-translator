@@ -115,4 +115,5 @@ export type UploadPreviewResponse = {
   ok: true;
   preview: Omit<UploadPreview, "overlaps"> & { overlaps: (UploadPreview["overlaps"][number] & { existing: ExistingTerm[] })[] };
   canApply: boolean;
+  ignoredEssential: number; // 필수 marks the uploader may not set (org_reviewer)
 };

@@ -110,6 +110,12 @@ export default function GlossaryUpload({
             )}
           </p>
 
+          {preview.ignoredEssential > 0 && (
+            <p className="hint" style={{ margin: 0 }}>
+              필수 표시 {preview.ignoredEssential}개는 반영되지 않습니다. 필수는 소통국제화위원회만 정할 수 있습니다.
+            </p>
+          )}
+
           {internalRows.length > 0 && (
             <div>
               <strong>설명이 필요한 용어 {internalRows.length}</strong>{" "}
@@ -138,7 +144,9 @@ export default function GlossaryUpload({
                   <tbody>
                     {p.newRows.map((r) => (
                       <tr key={r.rowNumber}>
-                        <td>{r.korean}</td>
+                        <td>
+                          {r.korean} {r.essential && <span className="badge badge-essential">필수</span>}
+                        </td>
                         <td>{r.english}</td>
                         <td>{typeLabel(types, r.type || "General")}</td>
                         <td>{r.aliases}</td>
@@ -169,7 +177,9 @@ export default function GlossaryUpload({
               {p.overlaps.map((o) => (
                 <div key={o.row.rowNumber} style={{ marginTop: 10 }}>
                   <div>
-                    <strong>{o.row.korean}</strong> → {o.row.english} <span className="hint">({o.row.rowNumber}행)</span>
+                    <strong>{o.row.korean}</strong> → {o.row.english}{" "}
+                    {o.row.essential && <span className="badge badge-essential">필수</span>}{" "}
+                    <span className="hint">({o.row.rowNumber}행)</span>
                   </div>
                   <CollisionChoices
                     types={types}
