@@ -15,6 +15,8 @@ import {
   type ExistingTerm,
   type UploadRow,
   effectiveEssential,
+  changedFields,
+  updateEssential,
 } from "./glossary-import.ts";
 
 const TYPES = [
@@ -210,4 +212,22 @@ test("a template example with 필수 = O is a real row, not a skipped example", 
   const preview = classifyUpload([{ ...TEMPLATE_EXAMPLES[1], rowNumber: 3, essential: true }], [], TYPES);
   assert.equal(preview.skippedExamples, 0);
   assert.equal(preview.newRows.length, 1);
+});
+
+test("changedFields lists an essential change only when the incoming row carries one", () => {
+  const t = term(1, "회장", "", { english: "President", essential: true });
+  const base = { english: "President", type: "General", aliases: "", usageNote: "" };
+  assert.deepEqual(changedFields({ ...base, essential: false }, t), ["essential"]);
+  assert.deepEqual(changedFields({ ...base, essential: true }, t), []);
+  assert.deepEqual(changedFields(base, t), []); // suggestions carry no essential
+  assert.deepEqual(changedFields({ ...base, english: "Head" }, t), ["english"]);
+  assert.deepEqual(changedFields({ ...base, english: "" }, t), []); // blank never replaces text fields
+});
+
+test("updateEssential: only reviewers change essential on an existing term", () => {
+  assert.equal(updateEssential(false, "org", true), false);
+  assert.equal(updateEssential(true, "org", true), true);
+  assert.equal(updateEssential(false, "common", true), true);
+  assert.equal(updateEssential(true, "org", false), undefined);
+  assert.equal(updateEssential(false, "org", false), undefined);
 });

@@ -59,6 +59,21 @@ export function effectiveEssential(rowEssential: boolean, bookKind: "common" | "
   return bookKind === "common" || (reviewer && rowEssential);
 }
 
+// On an existing term only a reviewer/admin may change essential; undefined = leave it.
+export function updateEssential(rowEssential: boolean, bookKind: "common" | "org", reviewer: boolean): boolean | undefined {
+  return reviewer ? effectiveEssential(rowEssential, bookKind, reviewer) : undefined;
+}
+
+export type CompareField = "english" | "type" | "aliases" | "usageNote" | "essential";
+type Comparable = { english: string; type: string; aliases: string; usageNote: string; essential?: boolean };
+
+// What a replace would change. Blank text never replaces (same rule as the
+// server); essential counts only when the incoming row carries it (Excel, not suggestions).
+export function changedFields(incoming: Comparable, term: ExistingTerm): CompareField[] {
+  const text = (["english", "type", "aliases", "usageNote"] as const).filter((k) => incoming[k] && incoming[k] !== (term[k] ?? ""));
+  return incoming.essential !== undefined && incoming.essential !== term.essential ? [...text, "essential"] : [...text];
+}
+
 // Blank -> null (a problem); label or value -> value; anything else -> "Internal".
 export function normalizeType(input: string, types: TypeOption[]): string | null {
   const s = input.replace(/\s+/g, "");

@@ -1,6 +1,6 @@
 "use client";
 
-import { collisionKey, type Collision, type Decision, type ExistingTerm } from "@/lib/glossary-import";
+import { changedFields, collisionKey, type Collision, type CompareField, type Decision, type ExistingTerm } from "@/lib/glossary-import";
 
 import type { GlossaryTypeOption } from "@/lib/types";
 
@@ -8,18 +8,20 @@ export function typeLabel(types: GlossaryTypeOption[], value: string): string {
   return types.find((t) => t.value === value)?.label ?? value;
 }
 
-type Incoming = { korean: string; english: string; type: string; aliases: string; usageNote: string };
+type Incoming = { korean: string; english: string; type: string; aliases: string; usageNote: string; essential?: boolean };
 
-const FIELDS: { key: keyof Incoming; label: string }[] = [
-  { key: "english", label: "영어 번역" },
-  { key: "type", label: "분류" },
-  { key: "aliases", label: "다른 표기" },
-  { key: "usageNote", label: "사용 메모" },
-];
+const LABELS: Record<CompareField, string> = {
+  english: "영어 번역",
+  type: "분류",
+  aliases: "다른 표기",
+  usageNote: "사용 메모",
+  essential: "필수",
+};
 
-function show(types: GlossaryTypeOption[], key: keyof Incoming, v: string) {
+function show(types: GlossaryTypeOption[], key: CompareField, v: string | boolean | null | undefined) {
+  if (key === "essential") return v ? "필수" : "비필수";
   if (!v) return <span className="hint">(없음)</span>;
-  return key === "type" ? typeLabel(types, v) : v;
+  return key === "type" ? typeLabel(types, v as string) : (v as string);
 }
 
 // One overlap: what would change, and a keep/replace choice per collision.
@@ -49,10 +51,7 @@ export default function CollisionChoices({
         const key = collisionKey(c);
         const term = existing.find((t) => t.id === c.termId);
         const decision = decisions[key] ?? "keep";
-        // Same rule as the server: blank incoming values never replace existing ones.
-        const changed = term
-          ? FIELDS.filter((f) => incoming[f.key] && incoming[f.key] !== (term[f.key] ?? ""))
-          : [];
+        const changed = term ? changedFields(incoming, term) : [];
         return (
           <div key={key} style={{ borderLeft: "3px solid #d0d7de", paddingLeft: 10 }}>
             {c.kind === "same_term" ? (
@@ -68,11 +67,11 @@ export default function CollisionChoices({
                       </tr>
                     </thead>
                     <tbody>
-                      {changed.map((f) => (
-                        <tr key={f.key}>
-                          <td>{f.label}</td>
-                          <td>{show(types, f.key, term[f.key] ?? "")}</td>
-                          <td>{show(types, f.key, incoming[f.key])}</td>
+                      {changed.map((k) => (
+                        <tr key={k}>
+                          <td>{LABELS[k]}</td>
+                          <td>{show(types, k, term[k])}</td>
+                          <td>{show(types, k, incoming[k])}</td>
                         </tr>
                       ))}
                     </tbody>

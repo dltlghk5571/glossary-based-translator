@@ -5,6 +5,7 @@ import { prisma } from "./prisma";
 import { MAX_UPLOAD_BYTES, UploadFormatError, readUploadRows } from "./glossary-excel";
 import {
   effectiveEssential,
+  updateEssential,
   findSurfaceConflicts,
   planSurfaces,
   splitAliases,
@@ -122,7 +123,6 @@ export async function executePlans(tx: Tx, plans: ApplyPlan[], organizationId: n
   const touched = new Set<string>();
   for (const plan of plans) {
     if (plan.kind === "skip") continue;
-    const essential = effectiveEssential(plan.data.essential, bookKind, reviewer);
     planSurfaces(plan).forEach((s) => touched.add(s));
     for (const removal of plan.aliasRemovals) {
       const term = await loadTermScope(removal.termId, tx);
@@ -136,10 +136,11 @@ export async function executePlans(tx: Tx, plans: ApplyPlan[], organizationId: n
       if (!current || current.organizationId !== organizationId) continue;
       const { status: _s, source, essential: _e, ...patch } = plan.data;
       const edit = applyEdit(current, patch, actorRole);
-      await tx.glossary.update({ where: { id: current.id }, data: dbData({ ...edit, source, essential }) });
+      const essential = updateEssential(plan.data.essential, bookKind, reviewer);
+      await tx.glossary.update({ where: { id: current.id }, data: dbData({ ...edit, source, ...(essential === undefined ? {} : { essential }) }) });
     } else {
       await tx.glossary.create({
-        data: { korean: plan.korean, ...plan.data, organizationId, essential },
+        data: { korean: plan.korean, ...plan.data, organizationId, essential: effectiveEssential(plan.data.essential, bookKind, reviewer) },
       });
     }
   }
